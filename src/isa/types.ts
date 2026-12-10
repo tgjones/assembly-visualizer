@@ -12,6 +12,8 @@ export interface Isa {
   abiRole(kind: 'x' | 'v', n: number): string;
   /** Static scan: direct base+offset accesses on registers, for setup hints. */
   accesses(program: unknown): MemAccess[];
+  /** Describes a failed memory access from the error `step` threw, or null when it is not one. */
+  describeFault(err: unknown, m: Machine): { insText: string; addr: bigint; size: number; write: boolean; base?: { name: string; value: bigint; offset: bigint } } | null;
 }
 
 export interface MemAccess {

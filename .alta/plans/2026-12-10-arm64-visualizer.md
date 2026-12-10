@@ -194,12 +194,12 @@ Target: **good at 1440×800**, usable at 1280×720, spacious at 1920×1080 and a
 - [x] Cases: each instruction form with edge values (carry, signed overflow, zero, negative, `w` writes clearing the upper bits, post- and pre-index writeback, lane wrap-around), plus the full `assembly.txt` function for several lengths.
 
 ### 5. Call setup (`src/setup`)
-- [ ] Setup language: parser, evaluator (to memory regions and register values), and errors as Monaco markers. Unit tests for the layout rules (offsets, alignment, `count`/`sizeof`, initialisers, seeds).
+- [x] Setup language: parser, evaluator (to memory regions and register values), and errors as Monaco markers. Unit tests for the layout rules (offsets, alignment, `count`/`sizeof`, initialisers, seeds).
 - [ ] Setup panel: a Monaco tab for the text, the form view editing the same model, and the byte-ruler preview.
 - [ ] Sliders in the header for literal array lengths, and pickers for initialisers.
-- [ ] Code hints: a static scan of base+offset accesses on argument registers, shown in the preview and checked against the layout.
-- [ ] Runtime errors for out-of-memory accesses, phrased against the layout and the base register.
-- [ ] Pointer labelling from field names (`→ data[12]`, `→ length`, `→ one past the end of data`), used by registers and memory tags.
+- [x] Code hints: a static scan of base+offset accesses on argument registers, shown in the preview and checked against the layout.
+- [x] Runtime errors for out-of-memory accesses, phrased against the layout and the base register.
+- [x] Pointer labelling from field names (`→ data[12]`, `→ length`, `→ one past the end of data`), used by registers and memory tags.
 
 ### 6. Stage UI (`src/ui`)
 - [ ] App shell with the header, panes and density modes as described in "Layout".
