@@ -16,7 +16,7 @@ export type Loc =
   | { k: 'lane'; v: number; i: number; bits: number }
   | { k: 'mem'; addr: bigint; size: number }
   | { k: 'imm'; tok: number }
-  | { k: 'eu'; lane: number; slot: 'a' | 'b' | 'c' | 'r' }
+  | { k: 'eu'; lane: number; slot: string }
   | { k: 'flags' }
   | { k: 'pc' };
 

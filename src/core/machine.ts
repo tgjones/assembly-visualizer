@@ -51,6 +51,8 @@ export class Machine {
   /** Executed-count per pc. */
   counts: Record<number, number> = {};
   halted: { ok: boolean; msg: string } | null = null;
+  /** What last set the flags, so a branch can say what it is asking ("Was 5 < 7?"). */
+  flagsFrom: { text: string; kind: 'cmp' | 'result'; a: bigint; b: bigint; r: bigint; bits: number } | null = null;
   /** Regions this machine may mutate in place; all others are shared with snapshots. */
   private owned = new Set<Region>();
 
@@ -65,6 +67,7 @@ export class Machine {
     m.regions = [...this.regions];
     m.counts = { ...this.counts };
     m.halted = this.halted;
+    m.flagsFrom = this.flagsFrom;
     // Both machines now share the regions: neither may write in place any more.
     this.owned.clear();
     return m;

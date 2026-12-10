@@ -180,13 +180,13 @@ Target: **good at 1440×800**, usable at 1280×720, spacious at 1920×1080 and a
 - [x] Unit tests for memory little-endian access, lane access and history.
 
 ### 3. ARM64 ISA module (`src/isa/arm64`)
-- [ ] Parser: Apple/LLVM style (address prefixes, `.4s` suffix forms, `addr` branch targets, `; comments`) and standard syntax (`v0.4s` operands, labels, `//` comments). Both produce one normalised `Instruction` with typed operands (register view, lane, immediate, memory with pre/post-index, shift).
-- [ ] Parse errors as Monaco markers (line, column, message).
-- [ ] Register-file description: names, views (x/w, v/q/s/d, lanes), ABI roles, display order.
-- [ ] Semantics for the 22 forms in [assembly.txt](../../assembly.txt), ported from the mockup into one file per family: load/store (`ldr`, `ldp`, `stp`), integer ALU (`add`, `sub`, `and`, `subs`, `adds`, `cmp`, `tst`, `mov`), branches (`b`, `b.cond`, `cbz`, `bl`, `ret`), SIMD (`movi`, `add` vector, `addv`, `fmov` general, `ins`/`mov.s`). Each emits effects with formula templates.
-- [ ] Descriptions written fresh for beginners, following "Sources for instruction information": title, alias note (e.g. "`cmp` is `subs` that discards its result"), explanation with live values, pseudocode with operand placeholders, operand roles and labels. Kept next to the semantics.
-- [ ] `bl` to code outside the program stops with its comment; `ret` to the caller sentinel ends with the return value.
-- [ ] Unit tests: every length from 0 to 40 with 3 value patterns returns the right sum, and the null case stops at `bl` (as the mockup's Node test does today).
+- [x] Parser: Apple/LLVM style (address prefixes, `.4s` suffix forms, `addr` branch targets, `; comments`) and standard syntax (`v0.4s` operands, labels, `//` comments). Both produce one normalised `Instruction` with typed operands (register view, lane, immediate, memory with pre/post-index, shift).
+- [x] Parse errors as Monaco markers (line, column, message).
+- [x] Register-file description: names, views (x/w, v/q/s/d, lanes), ABI roles, display order.
+- [x] Semantics for the 22 forms in [assembly.txt](../../assembly.txt), ported from the mockup into one file per family: load/store (`ldr`, `ldp`, `stp`), integer ALU (`add`, `sub`, `and`, `subs`, `adds`, `cmp`, `tst`, `mov`), branches (`b`, `b.cond`, `cbz`, `bl`, `ret`), SIMD (`movi`, `add` vector, `addv`, `fmov` general, `ins`/`mov.s`). Each emits effects with formula templates.
+- [x] Descriptions written fresh for beginners, following "Sources for instruction information": title, alias note (e.g. "`cmp` is `subs` that discards its result"), explanation with live values, pseudocode with operand placeholders, operand roles and labels. Kept next to the semantics.
+- [x] `bl` to code outside the program stops with its comment; `ret` to the caller sentinel ends with the return value.
+- [x] Unit tests: every length from 0 to 40 with 3 value patterns returns the right sum, and the null case stops at `bl` (as the mockup's Node test does today).
 
 ### 4. Golden tests against real hardware (`tools/golden`)
 - [ ] A harness that wraps a snippet in a tiny C driver (`clang -arch arm64`), sets the input registers and memory, runs it natively, and dumps X0–X30, SP-relative memory, V0–V31 and NZCV as JSON.
