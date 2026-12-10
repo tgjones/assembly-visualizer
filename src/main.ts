@@ -1,1 +1,3 @@
-document.getElementById('app')!.textContent = 'ARM64 Visualizer';
+import { startApp } from './ui/app';
+
+void startApp(document.getElementById('app')!);

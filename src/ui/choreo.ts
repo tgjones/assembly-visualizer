@@ -1,0 +1,197 @@
+import type { Machine } from '../core/machine';
+import type { Effect, Trace } from '../core/types';
+import { fmtVal } from './format';
+import { mkVal, setHostText, type Stage } from './stage';
+
+export interface ChoreoHooks {
+  /** The element that shows an immediate (a constant inside the instruction) in the instruction strip. */
+  imm(tok: number): HTMLElement | null;
+  onBranch(e: Extract<Effect, { t: 'branch' }>): void;
+}
+
+type Move = Extract<Effect, { t: 'move' }>;
+const FLAG_RE = /N(\d) Z(\d) C(\d) V(\d)/;
+
+/** Turns a trace into a timeline of moves of persistent value elements. */
+export class Choreographer {
+  private anims = new Set<Animation>();
+  private aborted = false;
+  private timers = new Set<ReturnType<typeof setTimeout>>();
+
+  constructor(
+    private stage: Stage,
+    private overlay: HTMLElement,
+    private hooks: ChoreoHooks,
+  ) {}
+
+  /** Finishes everything at once: running flights land, later phases are applied without animation. */
+  abort(): void {
+    this.aborted = true;
+    for (const a of this.anims) a.finish();
+    this.anims.clear();
+  }
+
+  /** Plays the trace. `phaseMs` of 0 means instant. Always ends by making the stage agree with `after`. */
+  async play(trace: Trace, after: Machine, phaseMs: number): Promise<void> {
+    this.aborted = false;
+    const stage = this.stage;
+    stage.clearEU();
+    const multi = trace.phases.some((p) => p.some((e) => e.t === 'formula' && e.lane > 0));
+    for (const phase of trace.phases) {
+      const ms = this.aborted ? 0 : phaseMs;
+      const waits = phase.map((e, i) => this.apply(e, ms, i, multi));
+      await Promise.all(waits);
+      if (ms > 0 && !this.aborted) await this.sleep(ms * 0.12);
+    }
+    stage.reconcile(after);
+    this.settle();
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((res) => {
+      const t = setTimeout(() => {
+        this.timers.delete(t);
+        res();
+      }, ms);
+      this.timers.add(t);
+    });
+  }
+
+  private settle(): void {
+    for (const v of this.stage.els.mem.querySelectorAll('.val:not(.rest)')) v.classList.add('rest');
+    for (const v of document.querySelectorAll('#sregs .val:not(.rest), .lane .val:not(.rest)')) v.classList.add('rest');
+  }
+
+  private async apply(e: Effect, ms: number, index: number, multi: boolean): Promise<void> {
+    const stage = this.stage;
+    switch (e.t) {
+      case 'formula':
+        stage.formula(e.lane, e.label, e.template, multi);
+        if (ms) await this.sleep(ms * 0.35);
+        return;
+      case 'move':
+        return this.fly(e, ms, index);
+      case 'produce': {
+        const host = stage.hosts.get(`e:${e.lane}:r`);
+        if (!host) return;
+        const v = mkVal(fmtVal(e.val), 'dst');
+        if (ms) v.classList.add('born');
+        host.replaceChildren(v);
+        host.classList.add('filled');
+        if (ms) await this.sleep(ms * 0.5);
+        return;
+      }
+      case 'flags':
+        if (e.mode === 'write') stage.setFlags(e.flags);
+        else stage.hosts.get('flags')?.closest('.reg')?.classList.add('hit');
+        return;
+      case 'relayout':
+        stage.relayout(e.v, e.arr);
+        if (ms) await this.sleep(ms * 0.4);
+        return;
+      case 'branch':
+        this.hooks.onBranch(e);
+        return;
+      case 'zero': {
+        const { n, bits } = stage.arr[e.v] === '2d' ? { n: 2, bits: 64 } : { n: 4, bits: 32 };
+        for (let i = 0; i < n; i++) {
+          if ((i * bits) / 32 >= e.fromLane) {
+            stage.setLaneBytes(e.v, i, bits, 0n);
+            const h = stage.hosts.get(`l:${e.v}:${i}`);
+            if (h) {
+              setHostText(h, '0');
+              h.parentElement?.classList.add('hit');
+            }
+          }
+        }
+        return;
+      }
+      case 'zeroUpper': {
+        const h = stage.hosts.get(`r:${e.n}`)?.closest<HTMLElement>('.reg');
+        if (h && ms) {
+          h.insertAdjacentHTML('beforeend', '<span class="wnote">upper 32 bits → 0</span>');
+          const note = h.querySelector('.wnote');
+          const t = setTimeout(() => note?.remove(), 1700);
+          this.timers.add(t);
+        }
+        return;
+      }
+    }
+  }
+
+  private async fly(e: Move, ms: number, index: number): Promise<void> {
+    const stage = this.stage;
+    const dst = stage.hostFor(e.to, this.hooks.imm);
+    if (!dst) return;
+    const src = stage.hostFor(e.from, this.hooks.imm);
+    const clone = mkVal(fmtVal(e.val), e.role);
+    const isSlot = e.to.k === 'eu';
+    const sticky = e.to.k === 'flags' || e.to.k === 'pc';
+
+    const land = (): void => {
+      clone.classList.remove('flying');
+      clone.style.transform = '';
+      if (sticky) {
+        clone.remove();
+        if (e.to.k === 'pc') setHostText(dst, fmtVal({ ...e.val, kind: 'ptr' }));
+        if (e.to.k === 'flags') {
+          const m = e.val.text?.match(FLAG_RE);
+          if (m) stage.setFlags({ n: +m[1], z: +m[2], c: +m[3], v: +m[4] });
+        }
+        return;
+      }
+      const old = dst.querySelector<HTMLElement>(':scope > .val');
+      if (old && old !== clone) this.popOut(old, ms > 0);
+      dst.appendChild(clone);
+      if (isSlot) dst.classList.add('filled');
+      else if (!ms) clone.classList.add('rest');
+      if (e.to.k === 'lane') stage.setLaneBytes(e.to.v, e.to.i, e.to.bits, e.val.raw);
+      dst.closest('.reg, .vreg, .cell')?.classList.add('hit');
+    };
+
+    if (!ms) {
+      land();
+      return;
+    }
+    dst.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    const from = (src?.querySelector(':scope > .val') ?? src ?? dst).getBoundingClientRect();
+    const to = dst.getBoundingClientRect();
+    clone.classList.add('flying');
+    this.overlay.appendChild(clone);
+    if (src) src.querySelector(':scope > .val')?.classList.add('hit');
+    const w = clone.getBoundingClientRect();
+    const x0 = from.left + from.width / 2 - w.width / 2;
+    const y0 = from.top + from.height / 2 - w.height / 2;
+    const x1 = to.left + to.width / 2 - w.width / 2;
+    const y1 = to.top + to.height / 2 - w.height / 2;
+    const delay = Math.min(index, 8) * ms * 0.04;
+    const anim = clone.animate?.(
+      [{ transform: `translate(${x0}px, ${y0}px)` }, { transform: `translate(${x1}px, ${y1}px)` }],
+      { duration: ms * 0.85, delay, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'both' },
+    );
+    if (anim) {
+      this.anims.add(anim);
+      try {
+        await anim.finished;
+      } catch {
+        /* cancelled */
+      }
+      this.anims.delete(anim);
+    }
+    land();
+  }
+
+  private popOut(old: HTMLElement, animated: boolean): void {
+    if (!animated) {
+      old.remove();
+      return;
+    }
+    const r = old.getBoundingClientRect();
+    old.style.left = `${r.left}px`;
+    old.style.top = `${r.top}px`;
+    old.classList.add('pop');
+    this.overlay.appendChild(old);
+    const t = setTimeout(() => old.remove(), 400);
+    this.timers.add(t);
+  }
+}

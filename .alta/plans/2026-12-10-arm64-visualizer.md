@@ -195,22 +195,24 @@ Target: **good at 1440×800**, usable at 1280×720, spacious at 1920×1080 and a
 
 ### 5. Call setup (`src/setup`)
 - [x] Setup language: parser, evaluator (to memory regions and register values), and errors as Monaco markers. Unit tests for the layout rules (offsets, alignment, `count`/`sizeof`, initialisers, seeds).
-- [ ] Setup panel: a Monaco tab for the text, the form view editing the same model, and the byte-ruler preview.
-- [ ] Sliders in the header for literal array lengths, and pickers for initialisers.
+- [x] Setup panel: a Monaco tab for the text, the form view editing the same model, and the byte-ruler preview.
+- [x] Sliders in the header for literal array lengths, and pickers for initialisers.
 - [x] Code hints: a static scan of base+offset accesses on argument registers, shown in the preview and checked against the layout.
 - [x] Runtime errors for out-of-memory accesses, phrased against the layout and the base register.
 - [x] Pointer labelling from field names (`→ data[12]`, `→ length`, `→ one past the end of data`), used by registers and memory tags.
 
 ### 6. Stage UI (`src/ui`)
-- [ ] App shell with the header, panes and density modes as described in "Layout".
-- [ ] Monaco editor: a light ARM64 tokenizer, current-line decoration, per-line execution counts as inline decorations, branch arrows drawn in an overlay aligned to Monaco's line positions, read-only while running, and edits reset the run.
-- [ ] Value elements and hosts: register rows, vector rows with relayout animation, memory cells, execution-unit formula slots, the flags row, PC.
-- [ ] Choreographer: trace → timeline. Copy-on-read moves, landing re-parents, the old value pops out, the result is produced in its slot and then copied to the destination. Instant mode applies the end state with no animation.
-- [ ] Instruction strip: colored tokens with value chips, title, one-line explanation, "more" (pseudocode, alias note, full explanation), the previous instruction's summary, and the finished/stopped state.
-- [ ] Role highlighting on register rows, memory cells about to be read or written, and the all-registers strip.
-- [ ] Off-screen handling: scroll into view before a move, ghost pins for registers not shown.
-- [ ] Controls: Step, Run/Pause, Back, Reset, speed (0.5×, 1×, 2×, 4×, instant), and keys → ← Space R.
-- [ ] Share links: the program and setup are compressed into the URL hash; loading a link restores them.
+- [x] App shell with the header, panes and density modes as described in "Layout".
+- [x] Monaco editor: a light ARM64 tokenizer, current-line decoration, per-line execution counts as inline decorations, branch arrows drawn in an overlay aligned to Monaco's line positions, read-only while running, and edits reset the run.
+- [x] Value elements and hosts: register rows, vector rows with relayout animation, memory cells, execution-unit formula slots, the flags row, PC.
+- [x] Choreographer: trace → timeline. Copy-on-read moves, landing re-parents, the old value pops out, the result is produced in its slot and then copied to the destination. Instant mode applies the end state with no animation.
+- [x] Instruction strip: colored tokens with value chips, title, one-line explanation, "more" (pseudocode, alias note, full explanation), the previous instruction's summary, and the finished/stopped state.
+- [x] Role highlighting on register rows, memory cells about to be read or written, and the all-registers strip.
+- [x] Off-screen handling: scroll into view before a move. (Deviation: no ghost pins; the register panel shows every register the program uses, so a move always has a visible target. Unknown hosts fall back to the panel.)
+- [x] Controls: Step, Run/Pause, Back, Reset, speed (0.5×, 1×, 2×, 4×, instant), and keys → ← Space R.
+- [x] Share links: the program and setup are compressed into the URL hash; loading a link restores them.
+
+> Note: Steps 5 and 6 were verified by unit and jsdom tests and a production build only. Safari's remote automation was disabled, so the UI was not inspected in a real browser.
 
 ### 7. Polish and launch
 - [ ] Check visually at 1280×720, 1440×800 and 1920×1080 with screenshots from Playwright (in CI as an artifact, not as failing tests).
