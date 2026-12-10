@@ -169,7 +169,8 @@ function diff(c: Case, a0: State, b0: State): string[] {
   };
   const a = scrub(a0);
   const b = scrub(b0);
-  for (let i = 0; i < 31; i++) if (i !== 17 && !(c.call && i === 30) && a.x[i] !== b.x[i]) out.push(`x${i}: native ${a.x[i].toString(16)} emulator ${b.x[i].toString(16)}`);
+  // x17 is the driver's scratch register; x18 is reserved by macOS, so the kernel may clobber it.
+  for (let i = 0; i < 31; i++) if (i !== 17 && i !== 18 && !(c.call && i === 30) && a.x[i] !== b.x[i]) out.push(`x${i}: native ${a.x[i].toString(16)} emulator ${b.x[i].toString(16)}`);
   if (a.sp !== b.sp) out.push(`sp: native ${a.sp.toString(16)} emulator ${b.sp.toString(16)}`);
   if (a.nzcv !== b.nzcv) out.push(`nzcv: native ${a.nzcv.toString(2)} emulator ${b.nzcv.toString(2)}`);
   for (let i = 0; i < 32; i++) if (Buffer.compare(Buffer.from(a.v[i]), Buffer.from(b.v[i])) !== 0) out.push(`v${i}: native ${Buffer.from(a.v[i]).toString('hex')} emulator ${Buffer.from(b.v[i]).toString('hex')}`);
@@ -179,7 +180,9 @@ function diff(c: Case, a0: State, b0: State): string[] {
 }
 
 describe.skipIf(!nativeAvailable())('golden: emulator vs. native Apple Silicon', () => {
-  const suite = new NativeSuite(cases);
+  // skipIf still runs this body, so build the native binary lazily, only when a test actually runs.
+  let built: NativeSuite | undefined;
+  const suite = { run: (i: number, s: State): State => (built ??= new NativeSuite(cases)).run(i, s) };
   cases.forEach((c, idx) => {
     it(c.name, () => {
       const failures: string[] = [];
