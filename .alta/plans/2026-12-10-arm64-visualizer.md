@@ -174,10 +174,10 @@ Target: **good at 1440×800**, usable at 1280×720, spacious at 1920×1080 and a
 - [x] Keep [mockup/index.html](../../mockup/index.html) as the reference until step 7 replaces it, then delete it.
 
 ### 2. Core model (`src/core`)
-- [ ] Types: `Value` (bits, raw `bigint`, display format), `Location`, `Effect`, `Phase`, `Trace`, `Role`.
-- [ ] `Machine`: X registers and SP as `bigint`, 32 × 128-bit vector registers as `Uint8Array` with a per-register display arrangement, NZCV, PC, and memory as named regions with bounds checks. A clear error for out-of-region access.
-- [ ] `History`: structural-sharing snapshots per step (memory regions copied on write), unlimited Back.
-- [ ] Unit tests for memory little-endian access, lane access and history.
+- [x] Types: `Value` (bits, raw `bigint`, display format), `Location`, `Effect`, `Phase`, `Trace`, `Role`.
+- [x] `Machine`: X registers and SP as `bigint`, 32 × 128-bit vector registers as `Uint8Array` with a per-register display arrangement, NZCV, PC, and memory as named regions with bounds checks. A clear error for out-of-region access.
+- [x] `History`: structural-sharing snapshots per step (memory regions copied on write), unlimited Back.
+- [x] Unit tests for memory little-endian access, lane access and history.
 
 ### 3. ARM64 ISA module (`src/isa/arm64`)
 - [ ] Parser: Apple/LLVM style (address prefixes, `.4s` suffix forms, `addr` branch targets, `; comments`) and standard syntax (`v0.4s` operands, labels, `//` comments). Both produce one normalised `Instruction` with typed operands (register view, lane, immediate, memory with pre/post-index, shift).
