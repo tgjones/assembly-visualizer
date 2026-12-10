@@ -1,6 +1,6 @@
 ---
 title: ARM64 assembly visualizer (v1)
-status: in-progress
+status: blocked
 created: 2026-12-10
 summary: Client-side web app (Vite + TypeScript + Monaco, hosted on GitHub Pages) that steps through pasted ARM64 assembly and animates values moving between memory, registers (scalar and vector) and the execution unit. v1 covers exactly the instructions in assembly.txt.
 ---
