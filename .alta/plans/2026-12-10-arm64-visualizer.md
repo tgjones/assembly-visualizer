@@ -189,9 +189,9 @@ Target: **good at 1440×800**, usable at 1280×720, spacious at 1920×1080 and a
 - [x] Unit tests: every length from 0 to 40 with 3 value patterns returns the right sum, and the null case stops at `bl` (as the mockup's Node test does today).
 
 ### 4. Golden tests against real hardware (`tools/golden`)
-- [ ] A harness that wraps a snippet in a tiny C driver (`clang -arch arm64`), sets the input registers and memory, runs it natively, and dumps X0–X30, SP-relative memory, V0–V31 and NZCV as JSON.
-- [ ] A Vitest suite that runs the same snippet in the emulator and compares the results, skipped where `process.arch !== 'arm64'` or not on macOS.
-- [ ] Cases: each instruction form with edge values (carry, signed overflow, zero, negative, `w` writes clearing the upper bits, post- and pre-index writeback, lane wrap-around), plus the full `assembly.txt` function for several lengths.
+- [x] A harness that wraps a snippet in a tiny C driver (`clang -arch arm64`), sets the input registers and memory, runs it natively, and dumps X0–X30, SP-relative memory, V0–V31 and NZCV as JSON.
+- [x] A Vitest suite that runs the same snippet in the emulator and compares the results, skipped where `process.arch !== 'arm64'` or not on macOS.
+- [x] Cases: each instruction form with edge values (carry, signed overflow, zero, negative, `w` writes clearing the upper bits, post- and pre-index writeback, lane wrap-around), plus the full `assembly.txt` function for several lengths.
 
 ### 5. Call setup (`src/setup`)
 - [ ] Setup language: parser, evaluator (to memory regions and register values), and errors as Monaco markers. Unit tests for the layout rules (offsets, alignment, `count`/`sizeof`, initialisers, seeds).

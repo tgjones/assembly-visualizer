@@ -2,7 +2,7 @@ import type { Flags, Loc, Val } from '../../../core/types';
 import type { ImmOp, Instruction, RegOp } from '../ast';
 import { Ctx, type Handler, abs, fmtImm, gprLoc, hex, isGpr, mask, readGpr, writeGpr } from '../common';
 
-type Kind = 'add' | 'sub' | 'adds' | 'subs' | 'and' | 'cmp' | 'tst';
+type Kind = 'add' | 'sub' | 'adds' | 'subs' | 'and' | 'ands' | 'cmp' | 'tst';
 
 function addc(a: bigint, b: bigint, cin: bigint, bits: number): { r: bigint; f: Flags } {
   const M = mask(bits);
@@ -36,6 +36,7 @@ const INFO: Record<Kind, { sym: string; title: string; note: string }> = {
   adds: { sym: '+', title: 'Add and set flags', note: '' },
   subs: { sym: '−', title: 'Subtract and set flags', note: '' },
   and: { sym: '&', title: 'Bitwise AND', note: '' },
+  ands: { sym: '&', title: 'Bitwise AND and set flags', note: '' },
   cmp: { sym: '−', title: 'Compare', note: '`cmp` is `subs` that throws its result away and keeps only the flags.' },
   tst: { sym: '&', title: 'Test bits', note: '`tst` is `ands` that throws its result away and keeps only the flags.' },
 };
@@ -44,13 +45,13 @@ function run(kind: Kind) {
   return (c: Ctx): void => {
     const ins = c.ins;
     const discard = kind === 'cmp' || kind === 'tst';
-    const setF = discard || kind === 'adds' || kind === 'subs';
+    const setF = discard || kind === 'adds' || kind === 'subs' || kind === 'ands';
     const d = discard ? null : (ins.ops[0] as RegOp);
     const n = ins.ops[discard ? 0 : 1] as RegOp;
     const bOp = ins.ops[discard ? 1 : 2] as RegOp | ImmOp;
     const bits = (d ?? n).cls === 'w' ? 32 : 64;
     const M = mask(bits);
-    const hexy = kind === 'and' || kind === 'tst';
+    const hexy = kind === 'and' || kind === 'ands' || kind === 'tst';
     const mk = (raw: bigint): Val => {
       const v = c.val(raw, bits);
       if (hexy && raw >= 256n) v.text = hex(raw);
@@ -71,7 +72,7 @@ function run(kind: Kind) {
     const isSub = kind === 'sub' || kind === 'subs' || kind === 'cmp';
     let r: bigint;
     let f: Flags;
-    if (kind === 'and' || kind === 'tst') {
+    if (kind === 'and' || kind === 'ands' || kind === 'tst') {
       r = av & bs;
       f = { n: Number((r >> BigInt(bits - 1)) & 1n), z: r === 0n ? 1 : 0, c: 0, v: 0 };
     } else {
@@ -99,6 +100,7 @@ function run(kind: Kind) {
     switch (kind) {
       case 'add': c.explain = `${D} = ${A} + ${Bx}.${shiftNote}`; break;
       case 'sub': c.explain = `${D} = ${A} − ${Bx}.${shiftNote}`; break;
+      case 'ands':
       case 'and': {
         const tz = bv === 0n || bOp.k === 'reg' ? 0 : [...bv.toString(2)].reverse().indexOf('1');
         c.explain = `Keeps only the bits of ${A} that are also 1 in ${B}.` + (tz > 0 ? ` The low ${tz} bits of the mask are 0, so this also rounds down to a multiple of ${2 ** tz}.` : bits === 64 && bv === 0x7fffffffn ? ' Here it clears every bit above the low 31, so the value can be treated as a non-negative count.' : '');
@@ -133,7 +135,7 @@ function run(kind: Kind) {
 }
 
 export const aluHandlers: Record<string, Handler> = {};
-for (const k of ['add', 'sub', 'adds', 'subs', 'and', 'cmp', 'tst'] as Kind[]) aluHandlers[k] = { check: shape(k), run: run(k) };
+for (const k of ['add', 'sub', 'adds', 'subs', 'and', 'ands', 'cmp', 'tst'] as Kind[]) aluHandlers[k] = { check: shape(k), run: run(k) };
 
 /** mov: register, immediate, or to/from sp. */
 aluHandlers['mov'] = {
