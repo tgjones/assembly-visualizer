@@ -177,6 +177,7 @@ export class Choreographer {
         /* cancelled */
       }
       this.anims.delete(anim);
+      anim.cancel?.(); // fill: 'both' would otherwise keep the transform after landing
     }
     land();
   }

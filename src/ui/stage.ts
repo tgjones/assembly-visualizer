@@ -199,7 +199,7 @@ export class Stage {
       } else {
         const n = f.count ?? 1;
         for (let i = 0; i < n; i++) {
-          items.push({ off: f.offset + i * f.elem, size: f.elem, make: () => this.cell(b.base + BigInt(f.offset + i * f.elem), f.elem, f.kind, f.signed, f.count !== null ? `${f.name}[${i}]` : f.name, '') });
+          items.push({ off: f.offset + i * f.elem, size: f.elem, make: () => this.cell(b.base + BigInt(f.offset + i * f.elem), f.elem, f.kind, f.signed, f.count !== null ? `[${i}]` : f.name, '') });
         }
       }
     }
@@ -360,7 +360,7 @@ export class Stage {
       const k = perCell.get(c) ?? 0;
       perCell.set(c, k + 1);
       const r = c.el.getBoundingClientRect();
-      t.style.transform = `translate(${r.left - base.left + k * 34}px, ${r.top - base.top - 13}px)`;
+      t.style.transform = `translate(${r.left - base.left + k * 34}px, ${r.top - base.top - 9}px)`;
       t.classList.remove('hide');
     }
     for (const [name, t] of this.tags) if (!want.has(name)) t.classList.add('hide');

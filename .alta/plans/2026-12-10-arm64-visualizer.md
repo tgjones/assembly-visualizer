@@ -212,13 +212,13 @@ Target: **good at 1440×800**, usable at 1280×720, spacious at 1920×1080 and a
 - [x] Controls: Step, Run/Pause, Back, Reset, speed (0.5×, 1×, 2×, 4×, instant), and keys → ← Space R.
 - [x] Share links: the program and setup are compressed into the URL hash; loading a link restores them.
 
-> Note: Steps 5 and 6 were verified by unit and jsdom tests and a production build only. Safari's remote automation was disabled, so the UI was not inspected in a real browser.
+> Note: the UI was checked in headless Chromium (Playwright) at 1280×720, 1440×800 and 1920×1080, in animated and instant mode, under a Pages-style base path, plus unit and jsdom tests. Safari's remote automation was disabled, so Safari was not checked.
 
 ### 7. Polish and launch
-- [ ] Check visually at 1280×720, 1440×800 and 1920×1080 with screenshots from Playwright (in CI as an artifact, not as failing tests).
-- [ ] Accessibility basics: keyboard control, `prefers-reduced-motion` (short fades instead of flights), focus styles, colors also carried by text labels (dst, src 1, src 2, addr).
-- [ ] `assembly.txt` loads as the default program, with its setup written out as ordinary, editable setup text (the same text a user would write; nothing built into the app).
-- [ ] README: how to use it, how to add an instruction, how to run the golden tests. Delete the mockup.
+- [x] Check visually at 1280×720, 1440×800 and 1920×1080 with screenshots from Playwright (in CI as an artifact, not as failing tests).
+- [x] Accessibility basics: keyboard control, `prefers-reduced-motion` (short fades instead of flights), focus styles, colors also carried by text labels (dst, src 1, src 2, addr).
+- [x] `assembly.txt` loads as the default program, with its setup written out as ordinary, editable setup text (the same text a user would write; nothing built into the app).
+- [x] README: how to use it, how to add an instruction, how to run the golden tests. Delete the mockup.
 - [ ] First deploy to GitHub Pages and check the site from its public URL.
 
 ## Verification

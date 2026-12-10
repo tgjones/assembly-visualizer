@@ -77,7 +77,9 @@ export async function startApp(root: HTMLElement): Promise<void> {
   let speed = 1;
   let zoom = Number(localStorage.getItem('zoom') ?? 1);
 
-  const phaseMs = (): number => (SPEEDS[speed].f ? BASE_MS / SPEEDS[speed].f : 0);
+  // With reduced motion, values appear in place (no flights); the colored highlights still show what changed.
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const phaseMs = (): number => (SPEEDS[speed].f && !reduced.matches ? BASE_MS / SPEEDS[speed].f : 0);
   const label = (v: bigint): string | null => labelPointer(setup, v);
 
   function render(): void {

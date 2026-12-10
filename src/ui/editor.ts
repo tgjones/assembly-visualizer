@@ -155,7 +155,8 @@ export class CodeEditor {
           this.known.add(n);
           this.style.textContent += `.cnt-${n}::after{content:"${n}×";}\n`;
         }
-        d.push({ range: new monaco.Range(l.srcLine + 1, 1, l.srcLine + 1, 1), options: { afterContentClassName: `cnt-after cnt-${n}` } });
+        const end = this.te.editor.getModel()!.getLineMaxColumn(l.srcLine + 1);
+        d.push({ range: new monaco.Range(l.srcLine + 1, end, l.srcLine + 1, end), options: { afterContentClassName: `cnt-after cnt-${n}` } });
       }
     }
     if (this.current !== null) d.push({ range: new monaco.Range(this.current + 1, 1, this.current + 1, 1), options: { isWholeLine: true, className: 'cur-line', linesDecorationsClassName: 'cur-line-glyph' } });
