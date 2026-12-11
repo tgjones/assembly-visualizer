@@ -32,6 +32,11 @@ export class History {
     return this.traces[this.traces.length - 1] ?? null;
   }
 
+  /** The state before the last step, or null at the start. */
+  previous(): Machine | null {
+    return this.snaps.length < 2 ? null : this.snaps[this.snaps.length - 2].clone();
+  }
+
   current(): Machine {
     return this.snaps[this.snaps.length - 1].clone();
   }

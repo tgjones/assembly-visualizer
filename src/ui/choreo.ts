@@ -11,12 +11,18 @@ export interface ChoreoHooks {
 
 type Move = Extract<Effect, { t: 'move' }>;
 const FLAG_RE = /N(\d) Z(\d) C(\d) V(\d)/;
+/** Length of the lead-in, in phases. */
+const LEAD = 0.8;
 
 /** Turns a trace into a timeline of moves of persistent value elements. */
 export class Choreographer {
   private anims = new Set<Animation>();
-  private aborted = false;
   private timers = new Set<ReturnType<typeof setTimeout>>();
+  /** Wake the pending sleeps of a cancelled play. */
+  private wakers = new Set<() => void>();
+  /** Counts plays; a play whose number is no longer current stops at its next await. */
+  private gen = 0;
+  private playing: Promise<void> = Promise.resolve();
 
   constructor(
     private stage: Stage,
@@ -24,16 +30,26 @@ export class Choreographer {
     private hooks: ChoreoHooks,
   ) {}
 
-  /** Finishes everything at once: running flights land, later phases are applied without animation. */
-  abort(): void {
-    this.aborted = true;
+  /** Stops the play in progress: running flights land and nothing more is applied. Resolves once it has stopped; the caller then sets the stage. */
+  cancel(): Promise<void> {
+    this.gen++;
     for (const a of this.anims) a.finish();
     this.anims.clear();
+    for (const wake of this.wakers) wake();
+    return this.playing;
   }
 
-  /** Plays the trace. `phaseMs` of 0 means instant. Always ends by making the stage agree with `after`. */
-  async play(trace: Trace, after: Machine, phaseMs: number): Promise<void> {
-    this.aborted = false;
+  /**
+   * Plays the trace. `phaseMs` of 0 means instant. Ends by making the stage agree with `after`, unless cancelled.
+   * `lead` holds the cleared execution unit for a moment first, so the viewer can take in the instruction before anything moves.
+   */
+  play(trace: Trace, after: Machine, phaseMs: number, lead = false): Promise<void> {
+    this.playing = this.perform(trace, after, phaseMs, lead, ++this.gen);
+    return this.playing;
+  }
+
+  private async perform(trace: Trace, after: Machine, phaseMs: number, lead: boolean, gen: number): Promise<void> {
+    const live = (): boolean => gen === this.gen;
     const stage = this.stage;
     stage.clearEU();
     stage.slotChars.clear();
@@ -43,23 +59,26 @@ export class Choreographer {
       if (slot && val) stage.slotChars.set(slot, Math.max(stage.slotChars.get(slot) ?? 0, fmtVal(val).length));
     }
     const multi = trace.phases.some((p) => p.some((e) => e.t === 'formula' && e.lane > 0));
+    if (lead && phaseMs > 0) await this.sleep(phaseMs * LEAD);
     for (const phase of trace.phases) {
-      const ms = this.aborted ? 0 : phaseMs;
-      const waits = phase.map((e, i) => this.apply(e, ms, i, multi));
-      await Promise.all(waits);
-      if (ms > 0 && !this.aborted) await this.sleep(ms * 0.12);
+      if (!live()) return;
+      await Promise.all(phase.map((e, i) => this.apply(e, phaseMs, i, multi)));
+      if (phaseMs > 0 && live()) await this.sleep(phaseMs * 0.12);
     }
+    if (!live()) return;
     stage.reconcile(after);
     this.settle();
   }
 
   private sleep(ms: number): Promise<void> {
     return new Promise((res) => {
-      const t = setTimeout(() => {
-        this.timers.delete(t);
+      const wake = (): void => {
+        clearTimeout(t);
+        this.wakers.delete(wake);
         res();
-      }, ms);
-      this.timers.add(t);
+      };
+      const t = setTimeout(wake, ms);
+      this.wakers.add(wake);
     });
   }
 

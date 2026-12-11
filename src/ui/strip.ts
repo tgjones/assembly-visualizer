@@ -6,10 +6,15 @@ import { ROLE_COLOR, ROLE_NAME } from './stage';
 const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export interface StripView {
+  /** `next`: the instruction is about to run. `running`: it is being animated. `done`: it has just run, and `upcoming` follows. */
+  mode: 'next' | 'running' | 'done';
+  /** The instruction shown. */
   trace: Trace | null;
-  now: Machine;
+  /** The machine before and after `trace` (`after` is null when it cannot run). */
+  before: Machine;
   after: Machine | null;
-  prev: Trace | null;
+  /** In `done` mode, the instruction that runs next. */
+  upcoming: Trace | null;
   end: { ok: boolean; msg: string } | null;
   error: string | null;
   label: (v: bigint) => string | null;
@@ -50,11 +55,15 @@ export function renderMore(t: Trace): string {
   );
 }
 
+const insText = (t: Trace): string => `<code>${esc(t.mnemonic)} ${esc(t.operands.map((o) => o.text).join(', '))}</code> — ${esc(t.title)}`;
+
+const STATE = { next: 'next instruction', running: 'running', done: 'done' };
+
 export function renderStrip(el: HTMLElement, v: StripView): void {
   const t = v.trace;
-  el.classList.toggle('exec', !!t);
-  if (v.end && !t) {
-    el.innerHTML = `<div class="done"><div class="big ${v.end.ok ? 'ok' : 'stop'}">${esc(v.end.msg)}</div>${v.prev ? `<div class="prev">Last instruction: <code>${esc(v.prev.mnemonic)} ${esc(v.prev.operands.map((o) => o.text).join(', '))}</code> — ${esc(v.prev.title)}</div>` : ''}<div class="chip">Press Reset to run it again, or Back to step through it in reverse.</div></div>`;
+  el.classList.toggle('exec', !!t && !v.end && v.mode !== 'done');
+  if (v.end) {
+    el.innerHTML = `<div class="done"><div class="big ${v.end.ok ? 'ok' : 'stop'}">${esc(v.end.msg)}</div>${t ? `<div class="prev">Last instruction: ${insText(t)}</div>` : ''}<div class="chip">Press Reset to run it again, or Back to step through it in reverse.</div></div>`;
     return;
   }
   if (!t) {
@@ -64,7 +73,7 @@ export function renderStrip(el: HTMLElement, v: StripView): void {
   const toks = t.operands
     .map((op, i) => {
       const c = op.role ? ROLE_COLOR[op.role] : 'var(--text)';
-      const now = regText(v.now, op, v.label);
+      const now = regText(v.before, op, v.label);
       const after = v.after ? regText(v.after, op, v.label) : '';
       const chip = now ? `<span class="chip"><b>${now}</b>${after && after !== now ? ` → <b>${after}</b>` : ''}</span>` : '';
       const role = op.role ? `<span class="tokrole" style="--c:${c}">${op.label || ROLE_NAME[op.role]}</span>` : '';
@@ -72,7 +81,7 @@ export function renderStrip(el: HTMLElement, v: StripView): void {
     })
     .join('');
   el.innerHTML =
-    `<div class="s1"><span class="pcb">0x${t.pc.toString(16)}</span><span class="mn">${esc(t.mnemonic)}</span><div class="toks">${toks}</div><span class="state">next instruction</span></div>` +
+    `<div class="s1"><span class="pcb">0x${t.pc.toString(16)}</span><span class="mn">${esc(t.mnemonic)}</span><div class="toks">${toks}</div><span class="state">${STATE[v.mode]}</span></div>` +
     `<div class="s2"><div class="s2h"><span class="title">${esc(t.title)}</span><button id="moreb">more</button></div><div class="s2b">${esc(t.explain).replace(/`([^`]+)`/g, '<code>$1</code>')}</div></div>` +
-    (v.error ? `<div class="s3 errbox">${v.error}</div>` : v.prev ? `<div class="s3 prev">Just ran: <code>${esc(v.prev.mnemonic)} ${esc(v.prev.operands.map((o) => o.text).join(', '))}</code> — ${esc(v.prev.title)}</div>` : '<div class="s3"></div>');
+    (v.error ? `<div class="s3 errbox">${v.error}</div>` : v.mode === 'done' && v.upcoming ? `<div class="s3 prev">Next: ${insText(v.upcoming)}</div>` : '<div class="s3"></div>');
 }

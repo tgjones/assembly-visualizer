@@ -106,6 +106,7 @@ export class CodeEditor {
   private deco: monaco.editor.IEditorDecorationsCollection;
   private lines: ProgramLine[] = [];
   private current: number | null = null;
+  private upcoming: number | null = null;
   private counts: Record<number, number> = {};
   private hotFrom: number | null = null;
   private style = document.createElement('style');
@@ -125,8 +126,11 @@ export class CodeEditor {
     this.drawArcs();
   }
 
-  setCurrent(pc: number | null): void {
-    this.current = pc === null ? null : (this.lines.find((l) => l.pc === pc)?.srcLine ?? null);
+  /** Marks the line of the instruction shown (`pc`) and, faintly, the one that runs after it (`next`). */
+  setCurrent(pc: number | null, next: number | null = null): void {
+    const line = (p: number | null): number | null => (p === null ? null : (this.lines.find((l) => l.pc === p)?.srcLine ?? null));
+    this.current = line(pc);
+    this.upcoming = line(next);
     this.refresh();
     if (this.current !== null) this.te.editor.revealLineInCenterIfOutsideViewport(this.current + 1);
   }
@@ -158,6 +162,7 @@ export class CodeEditor {
         d.push({ range: new monaco.Range(l.srcLine + 1, end, l.srcLine + 1, end), options: { afterContentClassName: `cnt-after cnt-${n}` } });
       }
     }
+    if (this.upcoming !== null && this.upcoming !== this.current) d.push({ range: new monaco.Range(this.upcoming + 1, 1, this.upcoming + 1, 1), options: { isWholeLine: true, className: 'next-line', linesDecorationsClassName: 'next-line-glyph' } });
     if (this.current !== null) d.push({ range: new monaco.Range(this.current + 1, 1, this.current + 1, 1), options: { isWholeLine: true, className: 'cur-line', linesDecorationsClassName: 'cur-line-glyph' } });
     this.deco.set(d);
   }

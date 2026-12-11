@@ -93,6 +93,8 @@ export async function startApp(root: HTMLElement): Promise<void> {
   let history: History | null = null;
   let next: Next = null;
   let busy = false;
+  /** Changes when Back or Reset cancels the step in progress. */
+  let epoch = 0;
   let running = false;
   let speed = 1;
   let zoom = Number(localStorage.getItem('zoom') ?? 1);
@@ -102,22 +104,31 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const phaseMs = (): number => (SPEEDS[speed].f && !reduced.matches ? BASE_MS / SPEEDS[speed].f : 0);
   const label = (v: bigint): string | null => labelPointer(setup, v);
 
-  function render(): void {
+  /**
+   * Shows the instruction that has just run, with the next one previewed, so the strip, the highlights and the execution unit
+   * all describe the same instruction. At the start, and while a step plays (`running`), it shows the instruction to run.
+   */
+  function render(running = false): void {
+    if (!machine || !history) return;
     const strip = $('strip');
-    const ended = machine?.halted ?? null;
-    const trace = next && 'trace' in next ? next.trace : null;
+    const ended = machine.halted;
+    const upcoming = next && 'trace' in next ? next.trace : null;
     const error = next && 'error' in next ? next.error : null;
-    if (!machine) return;
-    renderStrip(strip, { trace: ended ? null : trace, now: machine, after: next && 'm' in next ? next.m : null, prev: history?.lastTrace() ?? null, end: ended, error, label });
-    strip.querySelector('#moreb')?.addEventListener('click', () => trace && openMore(renderMore(trace)));
+    const last = history.lastTrace();
+    const done = !running && !!last;
+    const shown = done ? last : upcoming;
+    const before = done ? history.previous()! : machine;
+    const after = done ? machine : next && 'm' in next ? next.m : null;
+    renderStrip(strip, { mode: running ? 'running' : done ? 'done' : 'next', trace: ended ? last : shown, before, after, upcoming, end: ended, error, label });
+    strip.querySelector('#moreb')?.addEventListener('click', () => shown && openMore(renderMore(shown)));
     strip.querySelector('#editsetup')?.addEventListener('click', () => panel.toggle(true));
-    stage.showRoles(ended ? null : trace);
-    editor.setCurrent(ended ? null : machine.pc);
+    stage.showRoles(ended ? null : shown);
+    editor.setCurrent(ended ? null : (shown?.pc ?? machine.pc), done && !ended ? machine.pc : null);
     editor.setCounts(machine.counts);
-    const stuck = !trace || !!ended;
+    const stuck = !upcoming || !!ended;
     ($('step') as HTMLButtonElement).disabled = stuck || busy;
     ($('run') as HTMLButtonElement).disabled = stuck && !running;
-    ($('back') as HTMLButtonElement).disabled = !history || history.depth === 0;
+    ($('back') as HTMLButtonElement).disabled = history.depth === 0 && !busy;
     $('run').textContent = running ? 'Pause ❚❚' : 'Run ▶▶';
   }
 
@@ -183,7 +194,8 @@ export async function startApp(root: HTMLElement): Promise<void> {
   }
 
   function reload(): void {
-    choreo.abort();
+    epoch++;
+    void choreo.cancel();
     running = false;
     busy = false;
     const parsed = isa.parse(code);
@@ -227,9 +239,13 @@ export async function startApp(root: HTMLElement): Promise<void> {
     if (busy || !machine || !history || !next || !('trace' in next)) return;
     busy = true;
     const { m, trace } = next;
-    ($('step') as HTMLButtonElement).disabled = true;
+    const at = epoch;
+    // The strip was showing the previous instruction: give the viewer a moment with this one before it runs.
+    const lead = history.depth > 0;
     editor.setHot(null);
-    await choreo.play(trace, m, phaseMs());
+    render(true);
+    await choreo.play(trace, m, phaseMs(), lead);
+    if (at !== epoch) return; // cancelled by Back or Reset
     history.push(m, trace);
     machine = m;
     busy = false;
@@ -237,17 +253,27 @@ export async function startApp(root: HTMLElement): Promise<void> {
     render();
   }
 
-  function back(): void {
+  /** Undoes the last step, or cancels the step in progress. */
+  async function back(): Promise<void> {
     if (!history) return;
     pause();
-    choreo.abort();
+    const cancelling = busy;
+    if (!cancelling && history.depth === 0) return;
+    epoch++;
+    await choreo.cancel();
     busy = false;
-    const r = history.pop();
-    if (!r) return;
-    machine = r.state;
+    if (!cancelling) history.pop();
+    machine = history.current();
     editor.setHot(null);
-    stage.clearEU();
-    stage.reconcile(machine);
+    // Show the previous instruction's effect again, at once.
+    const last = history.lastTrace();
+    if (last) {
+      stage.reconcile(history.previous()!);
+      await choreo.play(last, machine, 0);
+    } else {
+      stage.clearEU();
+      stage.reconcile(machine);
+    }
     computeNext();
     render();
   }
@@ -283,7 +309,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
 
   $('step').addEventListener('click', () => void stepOnce());
   $('run').addEventListener('click', () => void run());
-  $('back').addEventListener('click', back);
+  $('back').addEventListener('click', () => void back());
   $('reset').addEventListener('click', () => reload());
   $('speed').addEventListener('change', (e) => { speed = Number((e.target as HTMLSelectElement).value); });
   $('setupbtn').addEventListener('click', () => panel.toggle());
@@ -306,7 +332,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     const t = e.target as HTMLElement;
     if (document.querySelector('.modal') || t.closest('.monaco-editor, input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'ArrowRight') { e.preventDefault(); void stepOnce(); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); back(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); void back(); }
     else if (e.key === ' ' && t.tagName !== 'BUTTON') { e.preventDefault(); void run(); }
     else if (e.key.toLowerCase() === 'r') reload();
   });
