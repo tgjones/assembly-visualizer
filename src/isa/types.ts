@@ -12,20 +12,6 @@ export interface Isa {
   /** Registers named in the program, for the stage's working set. */
   workingSet(program: unknown): { x: number[]; v: number[] };
   abiRole(kind: 'x' | 'v', n: number): string;
-  /** Static scan: direct base+offset accesses on registers, for setup hints. */
-  accesses(program: unknown): MemAccess[];
   /** Describes a failed memory access from the error `step` threw, or null when it is not one. */
   describeFault(err: unknown, m: Machine): { insText: string; addr: bigint; size: number; write: boolean; base?: { name: string; value: bigint; offset: bigint } } | null;
-}
-
-export interface MemAccess {
-  line: number;
-  text: string;
-  reg: string; // base register name
-  /** Offset from the base register at call time, when the base is an argument register not yet changed. */
-  offset: bigint;
-  size: number;
-  write: boolean;
-  /** For `add x8, x0, #0x50` style address calculations: no access, just a derived pointer. */
-  derived?: boolean;
 }

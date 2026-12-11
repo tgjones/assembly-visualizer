@@ -1,7 +1,6 @@
 import { getLE, type Machine, type Region } from '../core/machine';
 import type { Loc, Operand, Role, Trace } from '../core/types';
-import { STACK, type BlockInfo, type Setup } from '../setup/eval';
-import { labelPointer } from '../setup/labels';
+import { STACK, labelPointer } from '../core/start';
 import { hex, regTexts } from './format';
 
 export const ROLE_COLOR: Record<Role, string> = { dst: 'var(--dst)', dst2: 'var(--dst2)', src1: 'var(--src1)', src2: 'var(--src2)', addr: 'var(--addr)', tgt: 'var(--tgt)', flags: 'var(--flags)' };
@@ -47,7 +46,6 @@ export class Stage {
   bytes: Uint8Array[] = Array.from({ length: 32 }, () => new Uint8Array(16));
   arr: string[] = Array<string>(32).fill('4s');
   cells: Cell[] = [];
-  setup!: Setup;
   ws = { x: [] as number[], v: [] as number[] };
   private abi: (k: 'x' | 'v', n: number) => string = () => '';
   /** Read-only regions that come with the program (literal pools). */
@@ -59,10 +57,9 @@ export class Stage {
     public els: { sregs: HTMLElement; vregs: HTMLElement; memin: HTMLElement; tags: HTMLElement; eulanes: HTMLElement; eulabel: HTMLElement; minimap: HTMLElement; mem: HTMLElement },
   ) {}
 
-  build(ws: { x: number[]; v: number[] }, setup: Setup, abi: (k: 'x' | 'v', n: number) => string, data: Region[] = []): void {
+  build(ws: { x: number[]; v: number[] }, abi: (k: 'x' | 'v', n: number) => string, data: Region[] = []): void {
     this.ws = ws;
     this.data = data;
-    this.setup = setup;
     this.abi = abi;
     this.hosts.clear();
     this.rows.clear();
@@ -151,7 +148,6 @@ export class Stage {
     memin.innerHTML = '';
     const tags = div('');
     tags.id = 'tags';
-    for (const b of this.setup.blocks) memin.appendChild(this.regionEl(b));
     for (const r of this.data) memin.appendChild(this.dataEl(r));
     memin.appendChild(this.stackEl());
     memin.appendChild(tags);
@@ -189,28 +185,6 @@ export class Stage {
     }
     if (cur) rows.push(cur);
     return rows;
-  }
-
-  private regionEl(b: BlockInfo): HTMLElement {
-    const el = div('region');
-    const desc = b.fields.map((f) => `${f.name} @ +0x${f.offset.toString(16)}`).join(' · ');
-    el.innerHTML = `<div class="rgh"><b>${esc(b.name)}</b> <span class="mono">at ${hex(b.base)} · ${b.size} bytes</span><span>${esc(desc)}</span></div>`;
-    const items: { off: number; size: number; make: () => HTMLElement }[] = [];
-    for (const f of b.fields) {
-      if (f.kind === 'bytes') {
-        for (let o = 0; o < f.size; o += 8) {
-          const size = Math.min(8, f.size - o);
-          items.push({ off: f.offset + o, size, make: () => this.cell(b.base + BigInt(f.offset + o), size, 'bytes', false, o === 0 ? f.name : '', 'opaque') });
-        }
-      } else {
-        const n = f.count ?? 1;
-        for (let i = 0; i < n; i++) {
-          items.push({ off: f.offset + i * f.elem, size: f.elem, make: () => this.cell(b.base + BigInt(f.offset + i * f.elem), f.elem, f.kind, f.signed, f.count !== null ? `[${i}]` : f.name, '') });
-        }
-      }
-    }
-    for (const r of this.rowsOf(b.base, 0, items)) el.appendChild(r);
-    return el;
   }
 
   /** A region that comes with the program: words, named by the labels the compiler gave them. */
@@ -312,7 +286,7 @@ export class Stage {
 
   // ---------- state ----------
   private pointerLabel = (v: bigint): string | null => {
-    const l = labelPointer(this.setup, v);
+    const l = labelPointer(v);
     if (l) return l;
     for (const r of this.data) {
       if (v < r.base || v > r.base + BigInt(r.bytes.length)) continue;

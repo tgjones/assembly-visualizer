@@ -4,12 +4,11 @@ import { describe, expect, it } from 'vitest';
 import type { Machine } from '../core/machine';
 import type { Trace } from '../core/types';
 import { arm64 } from '../isa/arm64';
-import { buildMachine, evaluateSetup } from '../setup/eval';
+import { newMachine } from '../core/start';
 import { Choreographer } from './choreo';
 import { Stage } from './stage';
 
 const ASM = readFileSync('examples/sum-array/sum-array.s', 'utf8');
-const SETUP = '';
 
 // jsdom has no Web Animations API: a flight finishes at once.
 (Element.prototype as unknown as { animate: unknown }).animate = function () {
@@ -21,10 +20,9 @@ function makeStage(): { stage: Stage; choreo: Choreographer; unresolved: string[
   const $ = (id: string): HTMLElement => document.getElementById(id)!;
   const stage = new Stage({ sregs: $('sregs'), vregs: $('vregs'), memin: $('memin'), tags: $('memin'), eulanes: $('eulanes'), eulabel: $('eulabel'), minimap: $('minimap'), mem: $('mem') });
   const parsed = arm64.parse(ASM);
-  const setup = evaluateSetup(SETUP);
-  const m = buildMachine(setup);
+  const m = newMachine();
   arm64.prepare(m, parsed.program);
-  stage.build(arm64.workingSet(parsed.program), setup, arm64.abiRole, m.regions.filter((r) => r.readonly));
+  stage.build(arm64.workingSet(parsed.program), arm64.abiRole, m.regions.filter((r) => r.readonly));
   stage.clearEU();
   stage.reconcile(m);
   const unresolved: string[] = [];
@@ -45,7 +43,7 @@ function snapshot(stage: Stage): string[] {
 async function runSteps(n: number, phaseMs: number): Promise<{ snaps: string[][]; unresolved: string[]; emptySlots: number }> {
   const { stage, choreo, unresolved } = makeStage();
   const parsed = arm64.parse(ASM);
-  const m = buildMachine(evaluateSetup(SETUP));
+  const m = newMachine();
   arm64.prepare(m, parsed.program);
   const snaps: string[][] = [];
   let emptySlots = 0;
@@ -73,7 +71,7 @@ describe('choreographer', () => {
   });
   it('shows the machine state after every step, even when skipped (reconcile)', async () => {
     const { stage } = makeStage();
-    const m = buildMachine(evaluateSetup(SETUP));
+    const m = newMachine();
     m.X[8] = 123n;
     stage.reconcile(m);
     expect(stage.hosts.get('r:8')!.textContent).toBe('123');

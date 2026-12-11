@@ -1,15 +1,12 @@
 import { History } from '../core/history';
 import type { Machine } from '../core/machine';
 import type { ParseError, Trace } from '../core/types';
-import { DEFAULT_CODE, DEFAULT_SETUP } from '../defaults';
+import { DEFAULT_CODE } from '../defaults';
 import { arm64 } from '../isa/arm64';
 import type { Isa } from '../isa/types';
-import { buildMachine, evaluateSetup, type Setup } from '../setup/eval';
-import { explainFault, hintsFor, labelPointer } from '../setup/labels';
-import { parseSetup, printSetup, setCount } from '../setup/lang';
+import { explainFault, labelPointer, newMachine } from '../core/start';
 import { Choreographer } from './choreo';
 import { CodeEditor } from './editor';
-import { SetupPanel } from './setupPanel';
 import { decodeShare, encodeShare } from './share';
 import { Stage } from './stage';
 import { renderMore, renderStrip } from './strip';
@@ -46,13 +43,10 @@ function openMore(html: string): void {
 export async function startApp(root: HTMLElement): Promise<void> {
   const shared = await decodeShare(location.hash);
   let code = shared?.code ?? DEFAULT_CODE;
-  let setupText = shared?.setup ?? DEFAULT_SETUP;
 
   root.innerHTML = `
   <header>
     <span class="brand">ARM64 Visualizer</span>
-    <button id="setupbtn" title="Only needed to run a function with arguments, when the code has no main">⚙ Call setup</button>
-    <div id="sliders"></div>
     <div class="controls">
       <button id="reset" title="Reset (R)">⟲ Reset</button>
       <button id="back" title="Step back (←)">◀ Back</button>
@@ -60,7 +54,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
       <button id="run" title="Run / pause (Space)">Run ▶▶</button>
       <span class="sp">Speed</span><select id="speed" aria-label="Speed">${SPEEDS.map((s, i) => `<option value="${i}"${i === 1 ? ' selected' : ''}>${s.l}</option>`).join('')}</select>
       <button id="zout" title="Smaller">A−</button><button id="zin" title="Larger">A+</button>
-      <button id="share" title="Copy a link to this program and setup">Share</button>
+      <button id="share" title="Copy a link to this program">Share</button>
     </div>
   </header>
   <main id="main">
@@ -76,19 +70,17 @@ export async function startApp(root: HTMLElement): Promise<void> {
     </section>
     <section><div class="paneh">Memory <span class="note">little-endian · 16 bytes per row</span></div><div id="mem"><div id="memin"></div></div></section>
   </main>
-  <div id="overlay"></div><div id="setuppanel"></div>`;
+  <div id="overlay"></div>`;
   const $ = <T extends HTMLElement>(id: string): T => root.querySelector<T>('#' + id)!;
 
   const stage = new Stage({ sregs: $('sregs'), vregs: $('vregs'), memin: $('memin'), tags: $('memin'), eulanes: $('eulanes'), eulabel: $('eulabel'), minimap: $('minimap'), mem: $('mem') });
   const editor = new CodeEditor($('editor'), $('arcs') as unknown as SVGSVGElement, code, (t) => { code = t; scheduleReload(); });
-  const panel = new SetupPanel($('setuppanel'), setupText, (t) => { setupText = t; editor.setReadOnly(false); scheduleReload(); });
   const choreo = new Choreographer(stage, $('overlay'), {
     imm: (tok) => $('strip').querySelector<HTMLElement>(`.tok[data-tok="${tok}"]`),
     onBranch: (e) => editor.setHot(e.taken ? e.from : null),
   });
 
   let program: unknown = null;
-  let setup: Setup = evaluateSetup(setupText);
   let machine: Machine | null = null;
   let history: History | null = null;
   let next: Next = null;
@@ -102,7 +94,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   // With reduced motion, values appear in place (no flights); the colored highlights still show what changed.
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const phaseMs = (): number => (SPEEDS[speed].f && !reduced.matches ? BASE_MS / SPEEDS[speed].f : 0);
-  const label = (v: bigint): string | null => labelPointer(setup, v);
+  const label = (v: bigint): string | null => labelPointer(v);
 
   /**
    * Shows the instruction that has just run, with the next one previewed, so the strip, the highlights and the execution unit
@@ -121,7 +113,6 @@ export async function startApp(root: HTMLElement): Promise<void> {
     const after = done ? machine : next && 'm' in next ? next.m : null;
     renderStrip(strip, { mode: running ? 'running' : done ? 'done' : 'next', trace: ended ? last : shown, before, after, upcoming, end: ended, error, label });
     strip.querySelector('#moreb')?.addEventListener('click', () => shown && openMore(renderMore(shown)));
-    strip.querySelector('#editsetup')?.addEventListener('click', () => panel.toggle(true));
     stage.showRoles(ended ? null : shown);
     editor.setCurrent(ended ? null : (shown?.pc ?? machine.pc), done && !ended ? machine.pc : null);
     editor.setCounts(machine.counts);
@@ -140,51 +131,9 @@ export async function startApp(root: HTMLElement): Promise<void> {
       next = { m: clone, trace: isa.step(clone, program) };
     } catch (e) {
       const fault = isa.describeFault(e, machine);
-      const msg = fault ? explainFault(setup, fault) : (e as Error).message;
-      next = { error: `${esc(msg).replace(/`([^`]+)`/g, '<code>$1</code>')} <button id="editsetup">Edit call setup</button>` };
+      const msg = fault ? explainFault(fault) : (e as Error).message;
+      next = { error: `${esc(msg).replace(/`([^`]+)`/g, '<code>$1</code>')}` };
     }
-  }
-
-  function setupSummary(): void {
-    const regs = setup.ast.regs.map((r) => `x${r.reg} = ${r.expr}`).join(', ');
-    const blocks = setup.blocks.map((b) => `${b.name} ${b.size} B`).join(' · ');
-    $('setupbtn').textContent = regs || blocks ? `⚙ Call setup: ${regs}${regs && blocks ? ' · ' : ''}${blocks}${setup.errors.length ? ' ⚠' : ''}` : `⚙ Call setup (optional)${setup.errors.length ? ' ⚠' : ''}`;
-  }
-
-  function buildSliders(): void {
-    const box = $('sliders');
-    box.innerHTML = '';
-    for (const b of setup.ast.blocks) {
-      for (const f of b.fields) {
-        if (f.count === null || f.type === 'bytes' || f.type === 'ptr') continue;
-        const max = Math.max(64, f.count * 2);
-        const kind = f.init?.match(/\.\./) ? 'range' : f.init?.startsWith('random') ? 'random' : f.init === 'fill(0)' ? 'zeros' : f.init === 'fill(1)' ? 'ones' : f.init?.startsWith('[') ? 'list' : 'other';
-        const w = document.createElement('label');
-        w.innerHTML = `${esc(f.name)}: <input type="range" min="0" max="${max}" value="${f.count}" aria-label="${esc(f.name)} length"> <b class="mono">${f.count}</b> <select aria-label="${esc(f.name)} values"><option value="range"${kind === 'range' ? ' selected' : ''}>1, 2, 3…</option><option value="random"${kind === 'random' ? ' selected' : ''}>random</option><option value="zeros"${kind === 'zeros' ? ' selected' : ''}>zeros</option><option value="ones"${kind === 'ones' ? ' selected' : ''}>ones</option>${kind === 'list' || kind === 'other' ? `<option selected>custom</option>` : ''}</select>`;
-        w.querySelector('input')!.addEventListener('input', (e) => {
-          const n = Number((e.target as HTMLInputElement).value);
-          w.querySelector('b')!.textContent = String(n);
-          const { ast } = parseSetup(setupText);
-          setCount(ast, b.name, f.name, n);
-          applySetupAst(ast);
-        });
-        w.querySelector('select')!.addEventListener('change', (e) => {
-          const v = (e.target as HTMLSelectElement).value;
-          const { ast } = parseSetup(setupText);
-          const fld = ast.blocks.find((x) => x.name === b.name)?.fields.find((x) => x.name === f.name);
-          if (!fld) return;
-          fld.init = v === 'range' ? `1..${fld.count}` : v === 'random' ? 'random(-20, 50, seed 1)' : v === 'zeros' ? 'fill(0)' : v === 'ones' ? 'fill(1)' : fld.init;
-          applySetupAst(ast);
-        });
-        box.appendChild(w);
-      }
-    }
-  }
-
-  function applySetupAst(ast: ReturnType<typeof parseSetup>['ast']): void {
-    setupText = printSetup(ast);
-    panel.setText(setupText);
-    scheduleReload(60);
   }
 
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
@@ -204,28 +153,23 @@ export async function startApp(root: HTMLElement): Promise<void> {
     editor.setProgram(parsed.lines);
     editor.setHot(null);
     editor.setReadOnly(false);
-    setup = evaluateSetup(setupText);
     program = parsed.program;
-    const hints = hintsFor(isa.accesses(program), setup);
-    panel.update(setup, hints);
-    setupSummary();
-    buildSliders();
     history = null;
     machine = null;
     next = null;
-    if (!parsed.lines.length || errors.length || setup.errors.length) {
-      const n = errors.length + setup.errors.length;
+    if (!parsed.lines.length || errors.length) {
+      const n = errors.length;
       $('strip').className = '';
-      $('strip').innerHTML = `<div class="errbox">${n ? `${errors.length ? `Code: line ${errors[0].line + 1}: ${esc(errors[0].message)}` : `Call setup: line ${setup.errors[0].line + 1}: ${esc(setup.errors[0].message)}`}${n > 1 ? ` (and ${n - 1} more)` : ''}` : 'Paste some ARM64 assembly in the code pane.'}</div>`;
+      $('strip').innerHTML = `<div class="errbox">${n ? `Code: line ${errors[0].line + 1}: ${esc(errors[0].message)}${n > 1 ? ` (and ${n - 1} more)` : ''}` : 'Paste some ARM64 assembly in the code pane.'}</div>`;
       for (const id of ['step', 'run', 'back']) ($(id) as HTMLButtonElement).disabled = true;
-      stage.build({ x: [], v: [] }, setup, isa.abiRole);
+      stage.build({ x: [], v: [] }, isa.abiRole);
       stage.clearEU();
       return;
     }
-    machine = buildMachine(setup);
+    machine = newMachine();
     isa.prepare(machine, program);
     history = new History(machine);
-    stage.build(isa.workingSet(program), setup, isa.abiRole, machine.regions.filter((r) => r.readonly));
+    stage.build(isa.workingSet(program), isa.abiRole, machine.regions.filter((r) => r.readonly));
     stage.clearEU();
     stage.reconcile(machine);
     computeNext();
@@ -302,7 +246,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   }
 
   async function updateHash(): Promise<void> {
-    const h = await encodeShare({ code, setup: setupText });
+    const h = await encodeShare({ code });
     history_replace(h);
   }
   const history_replace = (h: string): void => window.history.replaceState(null, '', '#' + h);
@@ -312,7 +256,6 @@ export async function startApp(root: HTMLElement): Promise<void> {
   $('back').addEventListener('click', () => void back());
   $('reset').addEventListener('click', () => reload());
   $('speed').addEventListener('change', (e) => { speed = Number((e.target as HTMLSelectElement).value); });
-  $('setupbtn').addEventListener('click', () => panel.toggle());
   $('collapse').addEventListener('click', () => $('main').classList.toggle('codecollapsed'));
   const setZoom = (z: number): void => {
     zoom = Math.min(1.6, Math.max(0.7, z));

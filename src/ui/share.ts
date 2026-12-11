@@ -8,7 +8,6 @@ async function pipe(data: Uint8Array, stream: CompressionStream | DecompressionS
 
 export interface Shared {
   code: string;
-  setup: string;
 }
 
 export async function encodeShare(s: Shared): Promise<string> {
@@ -22,7 +21,7 @@ export async function decodeShare(hash: string): Promise<Shared | null> {
   try {
     const raw = await pipe(fromB64(m[1]), new DecompressionStream('deflate-raw'));
     const s = JSON.parse(new TextDecoder().decode(raw)) as Shared;
-    return typeof s.code === 'string' && typeof s.setup === 'string' ? s : null;
+    return typeof s.code === 'string' ? { code: s.code } : null;
   } catch {
     return null;
   }

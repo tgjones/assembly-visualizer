@@ -1,6 +1,6 @@
 import { Machine, RETURN_SENTINEL, putLE } from '../../core/machine';
 import type { Trace } from '../../core/types';
-import { buildMachine, evaluateSetup } from '../../setup/eval';
+import { newMachine } from '../../core/start';
 import { arm64, type Program } from './index';
 
 export const STACK_TOP = 0xf000n;
@@ -42,10 +42,10 @@ export function run(m: Machine, program: Program, max = 100000): Trace[] {
   return traces;
 }
 
-/** Parses compiler output and returns it with a machine as the app builds it: empty call setup, stopped at the entry point. */
+/** Parses compiler output and returns it with a machine as the app builds it, stopped at the entry point. */
 export function fromSource(src: string): { program: Program; machine: Machine } {
   const { program } = load(src);
-  const m = buildMachine(evaluateSetup(''));
+  const m = newMachine();
   arm64.prepare(m, program);
   return { program, machine: m };
 }

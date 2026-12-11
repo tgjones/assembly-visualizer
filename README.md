@@ -15,24 +15,8 @@ Everything runs in the browser; the site is static and hosted on GitHub Pages.
    pasted code and `ret` returns. Calls to functions that are not in the code (`printf`, `malloc`, ...) are not
    simulated and stop the run. Errors are marked in the editor. The default example is
    [`examples/sum-array`](examples/sum-array).
-2. **Call setup** (optional; header button): only needed to run a function that takes arguments when the code has no
-   `main`. Describe the arguments and memory in a small language, or in the form view. For example, `SumArray` of
-   the default example, run without its `main`, takes a pointer to a length followed by the numbers:
-
-   ```
-   x0 = &list
-
-   list:
-     length: u32 = count(data)
-     data:   i32[27] = 1..27
-   ```
-
-   Fields are laid out in order with natural alignment (`@ +0x20` pins an offset, `align 16` pads). Types are
-   `u8`–`u64`, `i8`–`i64`, `ptr` and `bytes[n]`; initialisers are `1..27`, `[3, 1, 4]`, `fill(0)` and
-   `random(-20, 50, seed 1)`; expressions are `count(f)`, `sizeof(f)`, `&block`, `&block.field`, `null`.
-   The ruler shows the layout and marks what the code reads; the sliders in the header change array lengths.
-3. **Step** (→), **Back** (←), **Run** (Space), **Reset** (R), and the speed menu. **Share** copies a link that
-   contains the program and the setup. Links made before the Godbolt format show a parse error: the old
+2. **Step** (→), **Back** (←), **Run** (Space), **Reset** (R), and the speed menu. **Share** copies a link that
+   contains the program. Links made before the Godbolt format show a parse error: the old
    `addr:` disassembly style is no longer read.
 
 ## Develop

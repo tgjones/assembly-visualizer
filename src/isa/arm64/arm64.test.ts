@@ -197,12 +197,3 @@ describe('SumArray of examples/sum-array, called directly', () => {
     }
   }
 });
-
-describe('accesses scan', () => {
-  it('finds the accesses on x0 when the code starts at the function', () => {
-    const src = SUM_ARRAY.slice(0, SUM_ARRAY.indexOf('.LCPI1_0:')).replace(/^\.LCPI.*$/m, '');
-    const { program } = load(src);
-    const a = arm64.accesses(program);
-    expect(a.find((x) => x.text.startsWith('ldr w9'))).toMatchObject({ reg: 'x0', offset: 0n, size: 4 });
-  });
-});

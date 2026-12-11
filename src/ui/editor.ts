@@ -27,19 +27,6 @@ monaco.languages.setMonarchTokensProvider('arm64asm', {
   },
   ignoreCase: false,
 });
-monaco.languages.register({ id: 'avsetup' });
-monaco.languages.setMonarchTokensProvider('avsetup', {
-  tokenizer: {
-    root: [
-      [/(#|\/\/).*$/, 'comment'],
-      [/\b(u8|u16|u32|u64|i8|i16|i32|i64|bytes|ptr)\b/, 'type'],
-      [/\b(count|sizeof|random|fill|seed|align|at|null)\b/, 'keyword'],
-      [/\bx\d+\b/, 'variable'],
-      [/&[A-Za-z_][\w.]*/, 'variable'],
-      [/-?(0x[0-9a-fA-F]+|\d+)/, 'number'],
-    ],
-  },
-});
 monaco.editor.defineTheme('viz', {
   base: 'vs-dark',
   inherit: true,
