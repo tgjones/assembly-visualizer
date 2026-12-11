@@ -12,7 +12,7 @@ import { CodeEditor } from './editor';
 import { SetupPanel } from './setupPanel';
 import { decodeShare, encodeShare } from './share';
 import { Stage } from './stage';
-import { renderStrip } from './strip';
+import { renderMore, renderStrip } from './strip';
 import './style.css';
 
 const isa: Isa = arm64;
@@ -21,6 +21,27 @@ const BASE_MS = 700;
 const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 type Next = { m: Machine; trace: Trace } | { error: string } | null;
+
+/** Shows `html` in a dialog; closes with the button, Escape or a click outside. */
+function openMore(html: string): void {
+  const modal = document.createElement('div');
+  modal.className = 'modal';
+  modal.innerHTML = `<div class="modalbox" role="dialog" aria-modal="true"><button class="modalx" aria-label="Close">✕</button>${html}</div>`;
+  const close = (): void => {
+    modal.remove();
+    document.removeEventListener('keydown', onKey, true);
+  };
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape') close();
+    e.stopPropagation();
+  };
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal || (e.target as HTMLElement).closest('.modalx')) close();
+  });
+  document.addEventListener('keydown', onKey, true);
+  document.body.appendChild(modal);
+  modal.querySelector<HTMLElement>('.modalx')!.focus();
+}
 
 export async function startApp(root: HTMLElement): Promise<void> {
   const shared = await decodeShare(location.hash);
@@ -73,7 +94,6 @@ export async function startApp(root: HTMLElement): Promise<void> {
   let next: Next = null;
   let busy = false;
   let running = false;
-  let moreOpen = false;
   let speed = 1;
   let zoom = Number(localStorage.getItem('zoom') ?? 1);
 
@@ -88,8 +108,8 @@ export async function startApp(root: HTMLElement): Promise<void> {
     const trace = next && 'trace' in next ? next.trace : null;
     const error = next && 'error' in next ? next.error : null;
     if (!machine) return;
-    renderStrip(strip, { trace: ended ? null : trace, now: machine, after: next && 'm' in next ? next.m : null, prev: history?.lastTrace() ?? null, end: ended, error, label }, moreOpen);
-    strip.querySelector('#moreb')?.addEventListener('click', () => { moreOpen = !moreOpen; render(); });
+    renderStrip(strip, { trace: ended ? null : trace, now: machine, after: next && 'm' in next ? next.m : null, prev: history?.lastTrace() ?? null, end: ended, error, label });
+    strip.querySelector('#moreb')?.addEventListener('click', () => trace && openMore(renderMore(trace)));
     strip.querySelector('#editsetup')?.addEventListener('click', () => panel.toggle(true));
     stage.showRoles(ended ? null : trace);
     editor.setCurrent(ended ? null : machine.pc);
@@ -284,7 +304,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   });
   window.addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement;
-    if (t.closest('.monaco-editor, input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (document.querySelector('.modal') || t.closest('.monaco-editor, input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'ArrowRight') { e.preventDefault(); void stepOnce(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); back(); }
     else if (e.key === ' ' && t.tagName !== 'BUTTON') { e.preventDefault(); void run(); }

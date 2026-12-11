@@ -40,7 +40,17 @@ function pseudoHtml(t: Trace): string {
   });
 }
 
-export function renderStrip(el: HTMLElement, v: StripView, moreOpen: boolean): void {
+/** The full description of an instruction, for the "more" dialog. */
+export function renderMore(t: Trace): string {
+  return (
+    `<div class="mhead"><span class="mn">${esc(t.mnemonic)}</span> <span class="title">${esc(t.title)}</span></div>` +
+    `<div class="mtext">${esc(t.explain).replace(/`([^`]+)`/g, '<code>$1</code>')}</div>` +
+    (t.note ? `<div class="note">${esc(t.note).replace(/`([^`]+)`/g, '<code>$1</code>')}</div>` : '') +
+    `<div class="pseudo">${pseudoHtml(t)}</div>`
+  );
+}
+
+export function renderStrip(el: HTMLElement, v: StripView): void {
   const t = v.trace;
   el.classList.toggle('exec', !!t);
   if (v.end && !t) {
@@ -61,11 +71,8 @@ export function renderStrip(el: HTMLElement, v: StripView, moreOpen: boolean): v
       return `<div class="tokcol"><span class="tok" data-tok="${i}" style="--c:${c}">${esc(op.text)}</span>${chip}${role}</div>`;
     })
     .join('');
-  const first = t.explain.split(/(?<=\.)\s/)[0];
   el.innerHTML =
     `<div class="s1"><span class="pcb">0x${t.pc.toString(16)}</span><span class="mn">${esc(t.mnemonic)}</span><div class="toks">${toks}</div><span class="state">next instruction</span></div>` +
-    `<div class="s2"><span class="title">${esc(t.title)}</span><span class="explain1">${esc(first)}</span><button id="moreb" aria-expanded="${moreOpen}">${moreOpen ? 'less ▴' : 'more ▾'}</button></div>` +
-    (moreOpen ? `<div class="more"><div>${esc(t.explain)}</div>${t.note ? `<div class="note">${esc(t.note).replace(/`([^`]+)`/g, '<code>$1</code>')}</div>` : ''}<div class="pseudo">${pseudoHtml(t)}</div></div>` : '') +
-    (v.error ? `<div class="errbox">${v.error}</div>` : '') +
-    (v.prev ? `<div class="prev">Just ran: <code>${esc(v.prev.mnemonic)} ${esc(v.prev.operands.map((o) => o.text).join(', '))}</code> — ${esc(v.prev.title)}</div>` : '');
+    `<div class="s2"><div class="s2h"><span class="title">${esc(t.title)}</span><button id="moreb">more</button></div><div class="s2b">${esc(t.explain).replace(/`([^`]+)`/g, '<code>$1</code>')}</div></div>` +
+    (v.error ? `<div class="s3 errbox">${v.error}</div>` : v.prev ? `<div class="s3 prev">Just ran: <code>${esc(v.prev.mnemonic)} ${esc(v.prev.operands.map((o) => o.text).join(', '))}</code> — ${esc(v.prev.title)}</div>` : '<div class="s3"></div>');
 }
