@@ -167,8 +167,8 @@ section { min-height: 0; min-width: 0; display: flex; flex-direction: column; bo
 /* value elements */
 .val { display: inline-block; padding: 0 0.45rem; border-radius: 999px; font: 700 0.9rem var(--mono); line-height: 1.25rem; color: #0c1016; background: var(--c, #cbd5e1); white-space: nowrap; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35); }
 .val.rest { background: transparent; color: var(--text); box-shadow: none; transition: background 0.6s, color 0.6s, box-shadow 0.6s; }
-/* Padding cannot be animated smoothly, so a settled value keeps the pill's box (cancelled by a negative margin) and only its colour fades: the pill fades out in place instead of shrinking into a blob first. */
-.val.rest:not(.cell .val) { margin: 0 -0.45rem; }
+/* Padding cannot be animated smoothly, so a settled value keeps the pill's box and only its colour fades: the pill fades out in place instead of shrinking into a blob first. The negative margin cancels the padding, for the pill as well as the settled text, so the text does not move when the pill fades. */
+.val:not(.cell .val, .flying, .pop) { margin: 0 -0.45rem; }
 .reg .val.rest, .lane .val.rest, .cell .val.rest { font-weight: 600; }
 .eulane .val { font-size: 0.9rem; }
 .val.flying { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; will-change: transform; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35), 0 0 16px var(--c, #fff); margin: 0; }
