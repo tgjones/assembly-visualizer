@@ -85,8 +85,6 @@ export interface ProgramLine {
   comment: string;
   /** Source line number (0-based) in the editor. */
   srcLine: number;
-  /** Branch target pc, when the instruction is a direct branch. */
-  target: number | null;
   conditional: boolean;
 }
 

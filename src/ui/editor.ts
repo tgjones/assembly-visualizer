@@ -87,7 +87,7 @@ export function createTextEditor(host: HTMLElement, language: string, text: stri
   };
 }
 
-/** The code pane: Monaco plus the current-line mark, execution counts and branch arrows. */
+/** The code pane: Monaco plus the current-line mark and execution counts. */
 export class CodeEditor {
   readonly te: TextEditor;
   private deco: monaco.editor.IEditorDecorationsCollection;
@@ -95,22 +95,17 @@ export class CodeEditor {
   private current: number | null = null;
   private upcoming: number | null = null;
   private counts: Record<number, number> = {};
-  private hotFrom: number | null = null;
   private style = document.createElement('style');
   private known = new Set<number>();
 
-  constructor(host: HTMLElement, private arcs: SVGSVGElement, text: string, onChange: (t: string) => void) {
+  constructor(host: HTMLElement, text: string, onChange: (t: string) => void) {
     document.head.appendChild(this.style);
-    this.te = createTextEditor(host, 'arm64asm', text, { lineNumbers: 'off', lineDecorationsWidth: 72, lineNumbersMinChars: 0, wordWrap: 'off' }, onChange);
+    this.te = createTextEditor(host, 'arm64asm', text, { lineNumbers: 'off', lineDecorationsWidth: 12, lineNumbersMinChars: 0, wordWrap: 'off' }, onChange);
     this.deco = this.te.editor.createDecorationsCollection();
-    this.te.editor.onDidScrollChange(() => this.drawArcs());
-    this.te.editor.onDidLayoutChange(() => this.drawArcs());
-    this.te.editor.onDidContentSizeChange(() => this.drawArcs());
   }
 
   setProgram(lines: ProgramLine[]): void {
     this.lines = lines;
-    this.drawArcs();
   }
 
   /** Marks the line of the instruction shown (`pc`) and, faintly, the one that runs after it (`next`). */
@@ -125,11 +120,6 @@ export class CodeEditor {
   setCounts(counts: Record<number, number>): void {
     this.counts = counts;
     this.refresh();
-  }
-
-  setHot(fromPc: number | null): void {
-    this.hotFrom = fromPc;
-    this.drawArcs();
   }
 
   setReadOnly(ro: boolean): void {
@@ -152,32 +142,5 @@ export class CodeEditor {
     if (this.upcoming !== null && this.upcoming !== this.current) d.push({ range: new monaco.Range(this.upcoming + 1, 1, this.upcoming + 1, 1), options: { isWholeLine: true, className: 'next-line', linesDecorationsClassName: 'next-line-glyph' } });
     if (this.current !== null) d.push({ range: new monaco.Range(this.current + 1, 1, this.current + 1, 1), options: { isWholeLine: true, className: 'cur-line', linesDecorationsClassName: 'cur-line-glyph' } });
     this.deco.set(d);
-  }
-
-  drawArcs(): void {
-    const ed = this.te.editor;
-    const lh = ed.getOption(monaco.editor.EditorOption.lineHeight);
-    const scroll = ed.getScrollTop();
-    const y = (srcLine: number): number => ed.getTopForLineNumber(srcLine + 1) - scroll + lh / 2;
-    const arcs: { from: number; to: number; pc: number; lo: number; hi: number; L: number }[] = [];
-    for (const l of this.lines) {
-      if (l.target === null) continue;
-      const to = this.lines.find((x) => x.pc === l.target);
-      if (!to || to.srcLine === l.srcLine) continue;
-      arcs.push({ from: l.srcLine, to: to.srcLine, pc: l.pc, lo: Math.min(l.srcLine, to.srcLine), hi: Math.max(l.srcLine, to.srcLine), L: 0 });
-    }
-    arcs.sort((a, b) => a.hi - a.lo - (b.hi - b.lo));
-    const lanes: typeof arcs[] = [];
-    for (const a of arcs) {
-      let L = 0;
-      while ((lanes[L] ?? []).some((o) => !(o.hi < a.lo || o.lo > a.hi))) L++;
-      (lanes[L] ??= []).push(a);
-      a.L = L;
-    }
-    const W = 60;
-    const step = Math.min(7, (W - 8) / Math.max(1, lanes.length));
-    this.arcs.innerHTML =
-      `<defs><marker id="ah" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#5b6b82"/></marker></defs>` +
-      arcs.map((a) => { const x = W - 6 - a.L * step; return `<path class="arc${this.hotFrom === a.pc ? ' hot' : ''}" d="M ${W} ${y(a.from)} H ${x} V ${y(a.to)} H ${W - 1}" marker-end="url(#ah)"/>`; }).join('');
   }
 }

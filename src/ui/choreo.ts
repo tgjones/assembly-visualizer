@@ -6,7 +6,6 @@ import { mkVal, setHostText, type Stage } from './stage';
 export interface ChoreoHooks {
   /** The element that shows an immediate (a constant inside the instruction) in the instruction strip. */
   imm(tok: number): HTMLElement | null;
-  onBranch(e: Extract<Effect, { t: 'branch' }>): void;
 }
 
 type Move = Extract<Effect, { t: 'move' }>;
@@ -115,7 +114,6 @@ export class Choreographer {
         if (ms) await this.sleep(ms * 0.4);
         return;
       case 'branch':
-        this.hooks.onBranch(e);
         return;
       case 'zero': {
         const { n, bits } = stage.arr[e.v] === '2d' ? { n: 2, bits: 64 } : { n: 4, bits: 32 };

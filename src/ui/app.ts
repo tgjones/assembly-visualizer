@@ -58,7 +58,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     </div>
   </header>
   <main id="main">
-    <section><div class="paneh">Code <button id="collapse" title="Collapse the code pane">⟨⟩</button></div><div id="codewrap"><div id="editor"></div><svg id="arcs"></svg></div></section>
+    <section><div class="paneh">Code <button id="collapse" title="Collapse the code pane">⟨⟩</button></div><div id="codewrap"><div id="editor"></div></div></section>
     <section id="center">
       <div id="strip"></div>
       <div id="eu"><div class="al"><b>Execution unit</b><span id="eulabel">idle</span></div><div id="eulanes"></div></div>
@@ -74,10 +74,9 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const $ = <T extends HTMLElement>(id: string): T => root.querySelector<T>('#' + id)!;
 
   const stage = new Stage({ sregs: $('sregs'), vregs: $('vregs'), memin: $('memin'), tags: $('memin'), eulanes: $('eulanes'), eulabel: $('eulabel'), minimap: $('minimap'), mem: $('mem') });
-  const editor = new CodeEditor($('editor'), $('arcs') as unknown as SVGSVGElement, code, (t) => { code = t; scheduleReload(); });
+  const editor = new CodeEditor($('editor'), code, (t) => { code = t; scheduleReload(); });
   const choreo = new Choreographer(stage, $('overlay'), {
     imm: (tok) => $('strip').querySelector<HTMLElement>(`.tok[data-tok="${tok}"]`),
-    onBranch: (e) => editor.setHot(e.taken ? e.from : null),
   });
 
   let program: unknown = null;
@@ -151,7 +150,6 @@ export async function startApp(root: HTMLElement): Promise<void> {
     const errors: ParseError[] = parsed.errors;
     editor.te.setErrors(errors);
     editor.setProgram(parsed.lines);
-    editor.setHot(null);
     editor.setReadOnly(false);
     program = parsed.program;
     history = null;
@@ -186,7 +184,6 @@ export async function startApp(root: HTMLElement): Promise<void> {
     const at = epoch;
     // The strip was showing the previous instruction: give the viewer a moment with this one before it runs.
     const lead = history.depth > 0;
-    editor.setHot(null);
     render(true);
     await choreo.play(trace, m, phaseMs(), lead);
     if (at !== epoch) return; // cancelled by Back or Reset
@@ -208,7 +205,6 @@ export async function startApp(root: HTMLElement): Promise<void> {
     busy = false;
     if (!cancelling) history.pop();
     machine = history.current();
-    editor.setHot(null);
     // Show the previous instruction's effect again, at once.
     const last = history.lastTrace();
     if (last) {

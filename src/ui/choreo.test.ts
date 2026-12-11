@@ -32,7 +32,7 @@ function makeStage(): { stage: Stage; choreo: Choreographer; unresolved: string[
     if (!h || h === stage.els.memin || h === stage.els.sregs || h === stage.els.vregs) unresolved.push(JSON.stringify(loc, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
     return h;
   };
-  const choreo = new Choreographer(stage, $('overlay'), { imm: () => document.createElement('span'), onBranch: () => undefined });
+  const choreo = new Choreographer(stage, $('overlay'), { imm: () => document.createElement('span') });
   return { stage, choreo, unresolved };
 }
 

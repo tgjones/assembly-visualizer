@@ -1,5 +1,5 @@
 import type { ParseError, ProgramLine } from '../../core/types';
-import { DATA_BASE, type ImmOp, type Instruction, type LabelInfo, type MemOp, type Op, type Program, type RegOp, type TargetOp } from './ast';
+import { DATA_BASE, type ImmOp, type Instruction, type LabelInfo, type MemOp, type Op, type Program, type RegOp } from './ast';
 import { check } from './semantics';
 
 const CONDS = new Set(['eq', 'ne', 'hs', 'cs', 'lo', 'cc', 'mi', 'pl', 'vs', 'vc', 'hi', 'ls', 'ge', 'lt', 'gt', 'le', 'al']);
@@ -343,15 +343,12 @@ export function parseProgram(src: string): { program: Program; lines: ProgramLin
   const byPc = new Map<number, number>();
   ins.forEach((i, idx) => byPc.set(i.pc, idx));
   const lines: ProgramLine[] = ins.map((i) => {
-    const t = i.ops.find((o): o is TargetOp => o.k === 'target');
-    const branch = t && (i.mnem === 'b' || i.mnem === 'b.cond' || i.mnem === 'cbz' || i.mnem === 'cbnz');
     return {
       pc: i.pc,
       mnemonic: i.cond ? `b.${i.cond}` : i.arr ? `${i.mnem}.${i.arr}` : i.mnem,
       tokens: i.tokens,
       comment: i.comment,
       srcLine: i.srcLine,
-      target: branch ? t.pc : null,
       conditional: i.mnem === 'b.cond' || i.mnem === 'cbz' || i.mnem === 'cbnz',
     };
   });
