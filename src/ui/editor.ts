@@ -9,7 +9,9 @@ import 'monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js'
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import type { ParseError, ProgramLine } from '../core/types';
 
-(self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
+(self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
+  getWorker: () => new EditorWorker(),
+};
 
 monaco.languages.register({ id: 'arm64asm' });
 monaco.languages.setMonarchTokensProvider('arm64asm', {
@@ -27,7 +29,7 @@ monaco.languages.setMonarchTokensProvider('arm64asm', {
   },
   ignoreCase: false,
 });
-monaco.editor.defineTheme('viz', {
+monaco.editor.defineTheme('viz-dark', {
   base: 'vs-dark',
   inherit: true,
   rules: [
@@ -39,11 +41,37 @@ monaco.editor.defineTheme('viz', {
     { token: 'type', foreground: '34d399' },
     { token: 'comment', foreground: '5f6f86', fontStyle: 'italic' },
   ],
-  colors: { 'editor.background': '#0c1016', 'editor.lineHighlightBackground': '#0c1016', 'editorGutter.background': '#0c1016' },
+  colors: {
+    'editor.background': '#0c1016',
+    'editor.lineHighlightBackground': '#0c1016',
+    'editorGutter.background': '#0c1016',
+  },
 });
+monaco.editor.defineTheme('viz-light', {
+  base: 'vs',
+  inherit: true,
+  rules: [
+    { token: 'keyword', foreground: '7a3fd1', fontStyle: 'bold' },
+    { token: 'variable', foreground: '1d6fd8' },
+    { token: 'number', foreground: 'a5650d' },
+    { token: 'number.hex', foreground: '5b6a7e' },
+    { token: 'type.identifier', foreground: '0d8a5f' },
+    { token: 'type', foreground: '0d8a5f' },
+    { token: 'comment', foreground: '7a889b', fontStyle: 'italic' },
+  ],
+  colors: {
+    'editor.background': '#ffffff',
+    'editor.lineHighlightBackground': '#ffffff',
+    'editorGutter.background': '#ffffff',
+  },
+});
+/** Follows the device's colour scheme, now and when it changes. */
+const scheme = window.matchMedia('(prefers-color-scheme: light)');
+const applyTheme = (): void => monaco.editor.setTheme(scheme.matches ? 'viz-light' : 'viz-dark');
+scheme.addEventListener('change', applyTheme);
 
 const baseOpts: monaco.editor.IStandaloneEditorConstructionOptions = {
-  theme: 'viz',
+  theme: scheme.matches ? 'viz-light' : 'viz-dark',
   minimap: { enabled: false },
   fontSize: 13,
   lineHeight: 22,
@@ -58,7 +86,14 @@ const baseOpts: monaco.editor.IStandaloneEditorConstructionOptions = {
 };
 
 const toMarkers = (errors: ParseError[]): monaco.editor.IMarkerData[] =>
-  errors.map((e) => ({ severity: monaco.MarkerSeverity.Error, message: e.message, startLineNumber: e.line + 1, startColumn: e.col + 1, endLineNumber: e.line + 1, endColumn: e.endCol + 1 }));
+  errors.map((e) => ({
+    severity: monaco.MarkerSeverity.Error,
+    message: e.message,
+    startLineNumber: e.line + 1,
+    startColumn: e.col + 1,
+    endLineNumber: e.line + 1,
+    endColumn: e.endCol + 1,
+  }));
 
 export interface TextEditor {
   editor: monaco.editor.IStandaloneCodeEditor;
@@ -67,7 +102,13 @@ export interface TextEditor {
   setErrors(e: ParseError[]): void;
 }
 
-export function createTextEditor(host: HTMLElement, language: string, text: string, opts: monaco.editor.IStandaloneEditorConstructionOptions, onChange: (t: string) => void): TextEditor {
+export function createTextEditor(
+  host: HTMLElement,
+  language: string,
+  text: string,
+  opts: monaco.editor.IStandaloneEditorConstructionOptions,
+  onChange: (t: string) => void,
+): TextEditor {
   const editor = monaco.editor.create(host, { ...baseOpts, language, value: text, ...opts });
   const model = editor.getModel()!;
   let silent = false;
@@ -103,15 +144,43 @@ export class CodeEditor {
 
   constructor(host: HTMLElement, text: string, onChange: (t: string) => void) {
     document.head.appendChild(this.style);
-    this.te = createTextEditor(host, 'arm64asm', text, { lineNumbers: 'off', glyphMargin: true, lineDecorationsWidth: 12, lineNumbersMinChars: 0, wordWrap: 'off' }, onChange);
+    this.te = createTextEditor(
+      host,
+      'arm64asm',
+      text,
+      {
+        lineNumbers: 'off',
+        glyphMargin: true,
+        lineDecorationsWidth: 12,
+        lineNumbersMinChars: 0,
+        wordWrap: 'off',
+      },
+      onChange,
+    );
     this.deco = this.te.editor.createDecorationsCollection();
     this.hover = this.te.editor.createDecorationsCollection();
     const ed = this.te.editor;
     const pcAt = (line: number): number | null => this.lines.find((l) => l.srcLine === line - 1)?.pc ?? null;
     ed.onMouseMove((e) => {
       const line = e.target.position?.lineNumber;
-      const inGutter = e.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || e.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS;
-      this.hover.set(line && (inGutter || e.target.type === monaco.editor.MouseTargetType.CONTENT_TEXT) && pcAt(line) !== null ? [{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: 'run-here', glyphMarginHoverMessage: { value: 'Run to here' } } }] : []);
+      const inGutter =
+        e.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN ||
+        e.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS;
+      this.hover.set(
+        line &&
+          (inGutter || e.target.type === monaco.editor.MouseTargetType.CONTENT_TEXT) &&
+          pcAt(line) !== null
+          ? [
+              {
+                range: new monaco.Range(line, 1, line, 1),
+                options: {
+                  glyphMarginClassName: 'run-here',
+                  glyphMarginHoverMessage: { value: 'Run to here' },
+                },
+              },
+            ]
+          : [],
+      );
     });
     ed.onMouseLeave(() => this.hover.clear());
     ed.onMouseDown((e) => {
@@ -127,7 +196,8 @@ export class CodeEditor {
 
   /** Marks the line of the instruction shown (`pc`) and, faintly, the one that runs after it (`next`). */
   setCurrent(pc: number | null, next: number | null = null): void {
-    const line = (p: number | null): number | null => (p === null ? null : (this.lines.find((l) => l.pc === p)?.srcLine ?? null));
+    const line = (p: number | null): number | null =>
+      p === null ? null : (this.lines.find((l) => l.pc === p)?.srcLine ?? null);
     this.current = line(pc);
     this.upcoming = line(next);
     this.refresh();
@@ -153,11 +223,22 @@ export class CodeEditor {
           this.style.textContent += `.cnt-${n}::after{content:"${n}×";}\n`;
         }
         const end = this.te.editor.getModel()!.getLineMaxColumn(l.srcLine + 1);
-        d.push({ range: new monaco.Range(l.srcLine + 1, end, l.srcLine + 1, end), options: { afterContentClassName: `cnt-after cnt-${n}` } });
+        d.push({
+          range: new monaco.Range(l.srcLine + 1, end, l.srcLine + 1, end),
+          options: { afterContentClassName: `cnt-after cnt-${n}` },
+        });
       }
     }
-    if (this.upcoming !== null && this.upcoming !== this.current) d.push({ range: new monaco.Range(this.upcoming + 1, 1, this.upcoming + 1, 1), options: { isWholeLine: true, className: 'next-line', linesDecorationsClassName: 'next-line-glyph' } });
-    if (this.current !== null) d.push({ range: new monaco.Range(this.current + 1, 1, this.current + 1, 1), options: { isWholeLine: true, className: 'cur-line', linesDecorationsClassName: 'cur-line-glyph' } });
+    if (this.upcoming !== null && this.upcoming !== this.current)
+      d.push({
+        range: new monaco.Range(this.upcoming + 1, 1, this.upcoming + 1, 1),
+        options: { isWholeLine: true, className: 'next-line', linesDecorationsClassName: 'next-line-glyph' },
+      });
+    if (this.current !== null)
+      d.push({
+        range: new monaco.Range(this.current + 1, 1, this.current + 1, 1),
+        options: { isWholeLine: true, className: 'cur-line', linesDecorationsClassName: 'cur-line-glyph' },
+      });
     this.deco.set(d);
   }
 }
