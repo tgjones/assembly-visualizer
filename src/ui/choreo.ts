@@ -208,7 +208,8 @@ export class Choreographer {
   }
 
   private popOut(old: HTMLElement, animated: boolean): void {
-    if (!animated) {
+    // A settled value is plain text: the chip that lands replaces it in place. Popping it would draw the old number over the new chip.
+    if (!animated || old.classList.contains('rest')) {
       old.remove();
       return;
     }

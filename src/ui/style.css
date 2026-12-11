@@ -51,14 +51,14 @@ section { min-height: 0; min-width: 0; display: flex; flex-direction: column; bo
 .s1 { display: flex; align-items: flex-start; gap: 0.6rem; flex: none; height: 3.9rem; overflow: hidden; }
 .pcb { font: 600 0.8rem var(--mono); color: var(--muted); background: #0e141c; border: 1px solid var(--line); border-radius: 5px; padding: 0 0.4rem; margin-top: 0.3rem; }
 .mn { font: 600 1.35rem var(--mono); color: #c4a4ff; margin-top: 0.05rem; }
-.toks { display: flex; gap: 0.3rem; flex-wrap: wrap; align-items: flex-start; }
-.tokcol { display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; }
+.toks { display: flex; gap: 0.3rem; align-items: flex-start; min-width: 0; flex: 1 1 auto; }
+.tokcol { min-width: 0; flex: 0 1 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; }
 .tok { font: 600 1.35rem var(--mono); color: var(--c, var(--text)); background: color-mix(in srgb, var(--c, transparent) 14%, transparent); border-radius: 5px; padding: 0 0.25rem; position: relative; }
 .tok .rl { position: absolute; left: 0; bottom: -0.05rem; }
 .tokrole { font-size: 0.7rem; color: var(--c, var(--dim)); line-height: 1; }
-.chip { font: 0.75rem var(--mono); color: var(--muted); white-space: nowrap; }
+.chip { font: 0.75rem var(--mono); color: var(--muted); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .chip b { color: var(--text); font-weight: 600; }
-.chip .pl { color: var(--addr); }
+.chip .was { color: var(--dim); text-decoration: line-through; }
 .s1 .state { margin-left: auto; font-size: 0.85rem; color: var(--muted); }
 .s2 { margin-top: 0.3rem; flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .s2::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1.6rem; background: linear-gradient(to bottom, transparent, var(--panel)); pointer-events: none; }
@@ -163,15 +163,17 @@ section { min-height: 0; min-width: 0; display: flex; flex-direction: column; bo
 .cell.opaque { opacity: 0.45; }
 .cell .val { font-size: 0.8rem; padding: 0; }
 .cell.pad { opacity: 0.2; }
-.cell.will { outline: 2px dashed var(--addr); outline-offset: 1px; }
-.cell.willw { outline: 2px dashed var(--dst); outline-offset: 1px; }
+.accbox { position: absolute; pointer-events: none; border: 2px dashed var(--addr); border-radius: 7px; z-index: 1; }
+.accbox.w { border-color: var(--dst); }
 #tags { position: absolute; inset: 0; pointer-events: none; }
 .ptag { position: absolute; left: 0; top: 0; transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s; font: 700 0.65rem/0.9rem var(--mono); background: #cbd5e1; color: #0c1016; border-radius: 4px; padding: 0 0.25rem; white-space: nowrap; z-index: 2; }
 .ptag.hide { opacity: 0; }
 
 /* value elements */
 .val { display: inline-block; padding: 0 0.45rem; border-radius: 999px; font: 700 0.9rem var(--mono); line-height: 1.25rem; color: #0c1016; background: var(--c, #cbd5e1); white-space: nowrap; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35); }
-.val.rest { background: transparent; color: var(--text); box-shadow: none; padding: 0; transition: background 0.6s, color 0.6s, box-shadow 0.6s; }
+.val.rest { background: transparent; color: var(--text); box-shadow: none; transition: background 0.6s, color 0.6s, box-shadow 0.6s; }
+/* Padding cannot be animated smoothly, so a settled value keeps the pill's box (cancelled by a negative margin) and only its colour fades: the pill fades out in place instead of shrinking into a blob first. */
+.val.rest:not(.cell .val) { margin: 0 -0.45rem; }
 .reg .val.rest, .lane .val.rest, .cell .val.rest { font-weight: 600; }
 .eulane .val { font-size: 0.9rem; }
 .val.flying { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; will-change: transform; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35), 0 0 16px var(--c, #fff); margin: 0; }

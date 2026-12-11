@@ -407,7 +407,7 @@ export class Stage {
       e.querySelector('.badges')!.innerHTML = '';
     });
     this.els.minimap.querySelectorAll('i.act').forEach((e) => e.classList.remove('act'));
-    this.cells.forEach((c) => c.el.classList.remove('will', 'willw'));
+    this.els.memin.querySelectorAll('.accbox').forEach((e) => e.remove());
     if (!trace) return;
     const mark = (op: Operand): void => {
       if (!op.reg || !op.role) return;
@@ -427,8 +427,23 @@ export class Stage {
     };
     trace.operands.forEach(mark);
     if (trace.mem) {
+      // One dashed box around the whole access (one per memory row it touches), not one per cell.
+      const end = trace.mem.addr + BigInt(trace.mem.size);
+      const rows = new Map<Element, HTMLElement[]>();
       for (const c of this.cells) {
-        if (c.addr < trace.mem.addr + BigInt(trace.mem.size) && trace.mem.addr < c.addr + BigInt(c.size)) c.el.classList.add(trace.mem.write ? 'willw' : 'will');
+        if (c.addr < end && trace.mem.addr < c.addr + BigInt(c.size) && c.el.parentElement) {
+          const g = rows.get(c.el.parentElement) ?? [];
+          g.push(c.el);
+          rows.set(c.el.parentElement, g);
+        }
+      }
+      const base = this.els.memin.getBoundingClientRect();
+      for (const els of rows.values()) {
+        const rs = els.map((e) => e.getBoundingClientRect());
+        const left = Math.min(...rs.map((r) => r.left)), top = Math.min(...rs.map((r) => r.top));
+        const box = div(`accbox ${trace.mem.write ? 'w' : 'r'}`);
+        box.style.cssText = `left:${left - base.left - 3}px;top:${top - base.top - 3}px;width:${Math.max(...rs.map((r) => r.right)) - left + 6}px;height:${Math.max(...rs.map((r) => r.bottom)) - top + 6}px`;
+        this.els.memin.appendChild(box);
       }
       const first = this.cellFor(trace.mem.addr);
       first?.el.scrollIntoView({ block: 'nearest' });

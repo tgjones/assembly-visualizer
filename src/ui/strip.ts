@@ -30,8 +30,7 @@ function regText(m: Machine, op: Operand, label: StripView['label']): string {
   }
   const raw = op.reg.n === 31 ? m.sp : m.X[op.reg.n];
   if (/^w\d/i.test(op.text)) return BigInt.asIntN(32, raw & 0xffffffffn).toString();
-  const t = regTexts(raw, m.isPointer(raw), label(raw));
-  return t.main + (t.ptr && t.sub ? ` <span class="pl">${esc(t.sub)}</span>` : '');
+  return regTexts(raw, m.isPointer(raw), label(raw)).main;
 }
 
 function pseudoHtml(t: Trace): string {
@@ -67,15 +66,16 @@ export function renderStrip(el: HTMLElement, v: StripView): void {
     return;
   }
   if (!t) {
-    el.innerHTML = `<div class="errbox">${v.error ? v.error : 'Nothing to run: fix the errors in the code or the call setup.'}</div>`;
+    el.innerHTML = `<div class="errbox">${v.error ? v.error : 'Nothing to run: fix the errors in the code.'}</div>`;
     return;
   }
   const toks = t.operands
     .map((op, i) => {
       const c = op.role ? ROLE_COLOR[op.role] : 'var(--text)';
+      // A source shows the value it supplies; only the destination shows what it held before and what it holds now.
       const now = regText(v.before, op, v.label);
-      const after = v.after ? regText(v.after, op, v.label) : '';
-      const chip = now ? `<span class="chip"><b>${now}</b>${after && after !== now ? ` → <b>${after}</b>` : ''}</span>` : '';
+      const after = op.role === 'dst' && v.after ? regText(v.after, op, v.label) : '';
+      const chip = !now ? '' : after && after !== now ? `<span class="chip"><span class="was">${esc(now)}</span> → <b>${esc(after)}</b></span>` : `<span class="chip"><b>${esc(now)}</b></span>`;
       const role = op.role ? `<span class="tokrole" style="--c:${c}">${op.label || ROLE_NAME[op.role]}</span>` : '';
       return `<div class="tokcol"><span class="tok" data-tok="${i}" style="--c:${c}">${esc(op.text)}</span>${chip}${role}</div>`;
     })
