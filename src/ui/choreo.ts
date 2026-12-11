@@ -36,6 +36,12 @@ export class Choreographer {
     this.aborted = false;
     const stage = this.stage;
     stage.clearEU();
+    stage.slotChars.clear();
+    for (const e of trace.phases.flat()) {
+      const slot = e.t === 'move' && e.to.k === 'eu' ? `${e.to.lane}:${e.to.slot}` : e.t === 'produce' ? `${e.lane}:r` : null;
+      const val = e.t === 'move' || e.t === 'produce' ? e.val : null;
+      if (slot && val) stage.slotChars.set(slot, Math.max(stage.slotChars.get(slot) ?? 0, fmtVal(val).length));
+    }
     const multi = trace.phases.some((p) => p.some((e) => e.t === 'formula' && e.lane > 0));
     for (const phase of trace.phases) {
       const ms = this.aborted ? 0 : phaseMs;

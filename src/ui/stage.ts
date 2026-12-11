@@ -116,7 +116,9 @@ export class Stage {
     for (const k of [...this.hosts.keys()]) if (k.startsWith(`l:${v}:`)) this.hosts.delete(k);
     lanes.innerHTML = '';
     const { n, bits } = this.lanesOf(v);
-    row.querySelector('.arr')!.textContent = `.${this.arr[v]} · ${n} × ${bits}-bit`;
+    const arrEl = row.querySelector('.arr')!;
+    arrEl.textContent = `.${this.arr[v]}`;
+    arrEl.setAttribute('title', `${n} lanes × ${bits}-bit`);
     for (let i = 0; i < n; i++) {
       const lane = div('lane', `<span class="li">${i}</span><span class="lv host"></span>`);
       lanes.appendChild(lane);
@@ -282,6 +284,9 @@ export class Stage {
     this.els.eulabel.textContent = 'idle';
   }
 
+  /** Widest value (in characters) that will land in each formula slot (`lane:slot`) during the current instruction, so empty slots start at their final size. */
+  slotChars = new Map<string, number>();
+
   formula(lane: number, label: string, template: string, multi: boolean): void {
     this.els.eulanes.classList.toggle('one', !multi);
     const el = this.euLane(lane);
@@ -294,6 +299,9 @@ export class Stage {
         const s = document.createElement('span');
         s.className = 'slot host';
         s.dataset.slot = m[1];
+        const chars = this.slotChars.get(`${lane}:${m[1]}`);
+        // A value is a pill: 0.9rem of padding and about 0.56rem per character; the slot adds its own padding and border.
+        if (chars) s.style.minWidth = `${(chars * 0.6 + 1.5).toFixed(2)}rem`;
         f.appendChild(s);
         this.hosts.set(`e:${lane}:${m[1]}`, s);
       } else f.appendChild(document.createTextNode(part));
