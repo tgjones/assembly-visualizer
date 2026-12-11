@@ -16,8 +16,7 @@ monaco.languages.setMonarchTokensProvider('arm64asm', {
   tokenizer: {
     root: [
       [/(;|\/\/).*$/, 'comment'],
-      [/^\s*[0-9a-fA-F]+:/, 'number.hex'],
-      [/^\s*[A-Za-z_][\w.$]*:/, 'type.identifier'],
+      [/^\s*[^\s;]+:(?=\s|$)/, 'type.identifier'],
       [/^\s*\.[A-Za-z]+.*$/, 'comment'],
       [/\b[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)?(?=\s|$)/, { cases: { '@default': 'keyword' } }],
       [/\b(sp|wsp|xzr|wzr|[xwqvsd]\d+)(\.\w+)?(\[\d+\])?\b/, 'variable'],

@@ -1,6 +1,6 @@
 # ARM64 Visualizer
 
-Paste ARM64 assembly, describe what the function is called with, and step through it. The animation shows how
+Paste the ARM64 output of a compiler (such as Godbolt) and step through it from `main`. The animation shows how
 each instruction moves values between memory, general registers, vector registers and the execution unit.
 Everything runs in the browser; the site is static and hosted on GitHub Pages.
 
@@ -8,17 +8,22 @@ Everything runs in the browser; the site is static and hosted on GitHub Pages.
 
 ## Using it
 
-1. **Code** (left): paste ARM64 assembly. Both styles work: disassembly with `addr:` prefixes (`add.4s v0, v4, v0`)
-   and standard syntax with labels (`add v0.4s, v4.4s, v0.4s`). Errors are marked in the editor.
-2. **Call setup** (header button): describe the arguments and memory the function is called with, in a small
-   language, or in the form view. The text below is the default for the bundled program:
+1. **Code** (left): paste the assembly that Godbolt prints for a small C or C++ program. Choose the AArch64 clang
+   compiler with `-O1` to `-O3`, leave "Compile to binary object" off, and copy the output pane. Labels
+   (`.LBB0_3:`, `SumArray(ArrayInt*):`), comments, directives and literal pools (`adrp` with `:lo12:`, `.word`) work.
+   The run starts at `main`, or at the first instruction when there is no `main`; `bl` really calls a function in the
+   pasted code and `ret` returns. Calls to functions that are not in the code (`printf`, `malloc`, ...) are not
+   simulated and stop the run. Errors are marked in the editor. The default example is
+   [`examples/sum-array`](examples/sum-array).
+2. **Call setup** (optional; header button): only needed to run a function that takes arguments when the code has no
+   `main`. Describe the arguments and memory in a small language, or in the form view. For example, `SumArray` of
+   the default example, run without its `main`, takes a pointer to a length followed by the numbers:
 
    ```
-   x0 = &arr
+   x0 = &list
 
-   arr:
-     header: bytes[24]
-     length: u64 = count(data)
+   list:
+     length: u32 = count(data)
      data:   i32[27] = 1..27
    ```
 
@@ -27,7 +32,8 @@ Everything runs in the browser; the site is static and hosted on GitHub Pages.
    `random(-20, 50, seed 1)`; expressions are `count(f)`, `sizeof(f)`, `&block`, `&block.field`, `null`.
    The ruler shows the layout and marks what the code reads; the sliders in the header change array lengths.
 3. **Step** (→), **Back** (←), **Run** (Space), **Reset** (R), and the speed menu. **Share** copies a link that
-   contains the program and the setup.
+   contains the program and the setup. Links made before the Godbolt format show a parse error: the old
+   `addr:` disassembly style is no longer read.
 
 ## Develop
 

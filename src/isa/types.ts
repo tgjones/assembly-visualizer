@@ -5,6 +5,8 @@ import type { ParseError, ProgramLine, Trace } from '../core/types';
 export interface Isa {
   name: string;
   parse(src: string): { lines: ProgramLine[]; errors: ParseError[]; program: unknown };
+  /** Puts the machine where the program starts: sets `pc` and adds the program's own data (literal pools) as memory. */
+  prepare(m: Machine, program: unknown): void;
   /** Runs the instruction at `m.pc` on `m` (mutating it) and returns its trace. */
   step(m: Machine, program: unknown): Trace;
   /** Registers named in the program, for the stage's working set. */

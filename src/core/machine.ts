@@ -8,6 +8,10 @@ export interface Region {
   name: string;
   base: bigint;
   bytes: Uint8Array;
+  /** Writes fail (a literal pool, for example). */
+  readonly?: boolean;
+  /** Names for addresses in the region (labels of a literal pool), shown in the memory panel. */
+  marks?: Record<number, string>;
 }
 
 export class MemoryError extends Error {
@@ -93,8 +97,9 @@ export class Machine {
 
   write(addr: bigint, size: number, v: bigint): void {
     let r = this.regionAt(addr, size, true);
+    if (r.readonly) throw new MemoryError(addr, size, true, `write of ${size} bytes at 0x${addr.toString(16)} is inside "${r.name}", which is read-only`);
     if (!this.owned.has(r)) {
-      const copy: Region = { name: r.name, base: r.base, bytes: r.bytes.slice() };
+      const copy: Region = { ...r, bytes: r.bytes.slice() };
       this.regions[this.regions.indexOf(r)] = copy;
       this.owned.add(copy);
       r = copy;

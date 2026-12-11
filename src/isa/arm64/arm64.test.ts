@@ -1,40 +1,51 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { arm64 } from './index';
-import { arrayBlock, load, machine, run } from './testutil';
+import { fromSource, listBlock, load, machine, run } from './testutil';
 
-const ASM = readFileSync(new URL('../../../assembly.txt', import.meta.url), 'utf8');
+const SUM_ARRAY = readFileSync(new URL('../../../examples/sum-array/sum-array.s', import.meta.url), 'utf8');
 
 describe('parser', () => {
-  it('parses the whole of assembly.txt', () => {
-    const r = arm64.parse(ASM);
-    expect(r.errors).toEqual([]);
-    expect(r.lines.length).toBe(ASM.trim().split('\n').length);
-    expect(r.lines[2]).toMatchObject({ pc: 8, mnemonic: 'cbz', target: 0x11c, conditional: true });
-  });
-  it('accepts standard syntax with labels and // comments', () => {
+  it('accepts labels, // and ; comments, blank lines and directives', () => {
     const { program } = load(`
+      .text
+      .globl start
       // sum of the first 4 words
       start: ldr q0, [x0]
+      .p2align 2
       addv s1, v0.4s   // horizontal
-      fmov w0, s1
+
+      fmov w0, s1      ; to a general register
+      .size start, .-start
       ret
     `);
-    const m = machine({ x: { 0: 0x1000n }, regions: [arrayBlock([1, 2, 3, 4])] });
-    // read from +0 gives header zeros; use offset 0x20 instead
-    m.X[0] = 0x1020n;
+    const m = machine({ x: { 0: 0x1000n }, regions: [listBlock([1, 2, 3, 4])] });
+    m.X[0] = 0x1004n;
     run(m, program);
     expect(m.X[0]).toBe(10n);
   });
-  it('accepts both vector syntaxes', () => {
-    for (const src of ['movi.2d v0, #0000000000000000\nmov.s v0[1], w1\nadd.4s v2, v0, v0', 'movi v0.2d, #0\nmov v0.s[1], w1\nadd v2.4s, v0.4s, v0.4s']) {
-      const { program } = load(src);
-      const m = machine();
-      m.X[1] = 7n;
-      m.pc = 0;
-      for (let i = 0; i < 3; i++) arm64.step(m, program);
-      expect(m.getLane(2, 1, 32)).toBe(14n);
-    }
+  it('takes any text before the colon as a label, C++ names included', () => {
+    const { program } = load('std::foo<int, char>(Bar*):\n  bl Other(int, char)\n  ret\nOther(int, char):\n  ret\n.LBB0_1:\n.LBB0_2:\n  b .LBB0_1');
+    expect(program.labels.get('std::foo<int, char>(Bar*)')).toEqual({ kind: 'code', addr: 0 });
+    expect(program.labels.get('Other(int, char)')).toEqual({ kind: 'code', addr: 8 });
+    expect(program.labels.get('.LBB0_1')!.addr).toBe(program.labels.get('.LBB0_2')!.addr);
+    const call = program.ins[0].ops[0];
+    expect(call).toMatchObject({ k: 'target', name: 'Other(int, char)', pc: 8 });
+  });
+  it('starts at main, else at the first instruction', () => {
+    expect(load('nop_first:\n mov x0, #1\nmain:\n mov x0, #2\n ret').program.entry).toBe(4);
+    expect(load('mov x0, #1\n ret').program.entry).toBe(0);
+  });
+  it('accepts the vector syntax of the compilers', () => {
+    const { program } = load('movi v0.2d, #0000000000000000\nmov v0.s[1], w1\nadd v2.4s, v0.4s, v0.4s');
+    const m = machine();
+    m.X[1] = 7n;
+    m.pc = 0;
+    for (let i = 0; i < 3; i++) arm64.step(m, program);
+    expect(m.getLane(2, 1, 32)).toBe(14n);
+  });
+  it('rejects the Apple suffix form', () => {
+    expect(arm64.parse('add.4s v0, v1, v2').errors[0].message).toMatch(/not supported yet/);
   });
   it('reports errors with line numbers', () => {
     const r = arm64.parse('mov x0, #1\nfoo x1, x2\nb nowhere');
@@ -43,21 +54,83 @@ describe('parser', () => {
       [2, 'Unknown label "nowhere"'],
     ]);
   });
-  it('rejects branches to addresses outside the program', () => {
-    const r = arm64.parse('0: b 0x100');
-    expect(r.errors[0].message).toMatch(/no instruction at 0x100/);
+  it('explains the old address-prefixed format', () => {
+    const r = arm64.parse('1c: ldr x0, [x1]');
+    expect(r.errors[0].message).toMatch(/address/);
+  });
+  it('rejects a branch to a data label or past the last instruction', () => {
+    expect(arm64.parse('b d\nd:\n .word 1').errors[0].message).toMatch(/labels data/);
+    expect(arm64.parse('b end\nret\nend:').errors[0].message).toMatch(/end of the code/);
+  });
+  it('rejects GOT relocations with a clear message', () => {
+    expect(arm64.parse('adrp x0, :got:sym').errors[0].message).toMatch(/not simulated/);
+    expect(arm64.parse('.word 1\nsym:\nldr x0, [x1, :got_lo12:sym]').errors[0].message).toMatch(/not simulated/);
+  });
+});
+
+describe('data directives', () => {
+  const src = `
+    .p2align 4
+  pool:
+    .word 1
+    .word 0xffffffff
+    .xword 5
+    .hword 7
+    .byte 1, 2
+  msg:
+    .asciz "hi\\n"
+    .p2align 3
+  flt:
+    .float 1.5
+    .zero 4
+  main:
+    adrp x8, pool
+    add x9, x8, :lo12:msg
+    ldr x0, [x8, :lo12:pool]
+    ret
+  `;
+  it('lays data out in one read-only region with real label addresses', () => {
+    const { program } = load(src);
+    expect(program.data!.base).toBe(0x10000n);
+    expect(program.labels.get('pool')).toEqual({ kind: 'data', addr: 0x10000 });
+    expect(program.labels.get('msg')).toEqual({ kind: 'data', addr: 0x10000 + 4 + 4 + 8 + 2 + 2 });
+    expect(program.labels.get('flt')!.addr % 8).toBe(0);
+    const b = program.data!.bytes;
+    expect([...b.slice(0, 8)]).toEqual([1, 0, 0, 0, 255, 255, 255, 255]);
+    expect([...b.slice(20, 24)]).toEqual([0x68, 0x69, 10, 0]);
+    expect(b.length % 16).toBe(0);
+  });
+  it('adrp gives the page, :lo12: the offset in it', () => {
+    const { program, machine: m } = fromSource(src);
+    const msg = BigInt(program.labels.get('msg')!.addr);
+    arm64.step(m, program);
+    expect(m.X[8]).toBe(0x10000n);
+    arm64.step(m, program);
+    expect(m.X[9]).toBe(msg);
+    arm64.step(m, program);
+    expect(m.X[0]).toBe(0xffffffff00000001n);
+  });
+  it('data is read-only', () => {
+    const { program, machine: m } = fromSource('.word 1\nd:\n .word 2\nmain:\n adrp x8, d\n str x0, [x8]');
+    arm64.step(m, program);
+    expect(() => arm64.step(m, program)).toThrow(/read-only/);
+  });
+  it('adr gives the exact address', () => {
+    const { program, machine: m } = fromSource('.word 1\nd:\n .word 2\nmain:\n adr x8, d');
+    arm64.step(m, program);
+    expect(m.X[8]).toBe(0x10004n);
   });
 });
 
 describe('semantics', () => {
   it('w writes clear the upper half; flags from cmp', () => {
-    const { program } = load('mov x0, #-1\nmov w0, #5\ncmp x0, #5\nb.eq 0xc\nmov x1, #9\nret');
+    const { program } = load('mov x0, #-1\nmov w0, #5\ncmp x0, #5\nb.eq done\nmov x1, #9\ndone: ret');
     const m = machine();
     for (let i = 0; i < 3; i++) arm64.step(m, program);
     expect(m.X[0]).toBe(5n);
     expect(m.flags).toEqual({ n: 0, z: 1, c: 1, v: 0 });
     const t = arm64.step(m, program);
-    expect(t.nextPc).toBe(0xc);
+    expect(t.nextPc).toBe(0x14);
     expect(t.flagsIn).toBe(true);
   });
   it('traces carry formulas and effects for a shifted add', () => {
@@ -76,12 +149,28 @@ describe('semantics', () => {
     expect(m.X[29]).toBe(0xf040n);
     expect(traces.at(-1)!.end).toMatchObject({ ok: true });
   });
-  it('stops at bl with the comment', () => {
-    const { program } = load('0: bl 0x100 ; throws NullReferenceException');
-    const m = machine();
+  it('str writes and ldr reads back, with a post-indexed pointer', () => {
+    const { program } = load('mov x1, #0x1000\nmov x2, #77\nstr x2, [x1, #8]\nstr w2, [x1], #4\nldr x3, [x1, #4]\nstr q0, [x1, #16]');
+    const m = machine({ regions: [{ name: 'buf', base: 0x1000n, bytes: new Uint8Array(64) }] });
+    m.setLane(0, 2, 32, 9n);
+    run(m, program, 6);
+    expect(m.read(0x1008n, 8)).toBe(77n);
+    expect(m.X[1]).toBe(0x1004n);
+    expect(m.X[3]).toBe(77n);
+    expect(m.read(0x1014n + 8n, 4)).toBe(9n);
+  });
+  it('bl calls and ret returns to the instruction after it', () => {
+    const { program, machine: m } = fromSource('inc:\n add x0, x0, #1\n ret\nmain:\n mov x19, x30\n mov x0, #1\n bl inc\n bl inc\n mov x30, x19\n ret');
+    const traces = run(m, program);
+    expect(m.X[0]).toBe(3n);
+    expect(traces.map((t) => t.mnemonic)).toEqual(['mov', 'mov', 'bl', 'add', 'ret', 'bl', 'add', 'ret', 'mov', 'ret']);
+    expect(m.halted).toMatchObject({ ok: true });
+  });
+  it('stops at a call to a function that is not in the code', () => {
+    const { program, machine: m } = fromSource('main:\n bl printf\n ret');
     const t = arm64.step(m, program);
     expect(t.end).toMatchObject({ ok: false });
-    expect(t.end!.msg).toContain('NullReferenceException');
+    expect(t.end!.msg).toBe('Stopped: call to printf is not simulated');
   });
   it('raises a readable error outside memory', () => {
     const { program } = load('ldr x1, [x0, #0x18]');
@@ -90,14 +179,16 @@ describe('semantics', () => {
   });
 });
 
-describe('assembly.txt end to end', () => {
-  const { program } = load(ASM);
+describe('SumArray of examples/sum-array, called directly', () => {
+  const { program } = load(SUM_ARRAY);
+  const start = program.labels.get('SumArray(ArrayInt*)')!.addr;
   const patterns: Record<string, (i: number) => number> = { seq: (i) => i + 1, neg: (i) => (i % 2 ? -(i * 3) : i * 7 - 20), big: (i) => 2147483000 + i };
   for (let n = 0; n <= 40; n++) {
     for (const [name, f] of Object.entries(patterns)) {
       it(`sums ${n} values (${name})`, () => {
         const vals = Array.from({ length: n }, (_, i) => f(i));
-        const m = machine({ x: { 0: 0x1000n }, regions: [arrayBlock(vals)] });
+        const m = machine({ x: { 0: 0x1000n }, regions: [listBlock(vals)] });
+        m.pc = start;
         run(m, program);
         const expected = BigInt.asUintN(32, BigInt(vals.reduce((a, b) => a + b, 0)));
         expect(m.halted).toMatchObject({ ok: true });
@@ -105,19 +196,13 @@ describe('assembly.txt end to end', () => {
       });
     }
   }
-  it('stops at bl for a null pointer', () => {
-    const m = machine({ x: { 0: 0n } });
-    run(m, program);
-    expect(m.halted).toMatchObject({ ok: false });
-    expect(m.halted!.msg).toContain('NullReferenceException');
-  });
 });
 
 describe('accesses scan', () => {
-  it('finds the header and data accesses on x0', () => {
-    const { program } = load(ASM);
+  it('finds the accesses on x0 when the code starts at the function', () => {
+    const src = SUM_ARRAY.slice(0, SUM_ARRAY.indexOf('.LCPI1_0:')).replace(/^\.LCPI.*$/m, '');
+    const { program } = load(src);
     const a = arm64.accesses(program);
-    expect(a.find((x) => x.text.startsWith('ldr x11'))).toMatchObject({ reg: 'x0', offset: 0x18n, size: 8 });
-    expect(a.find((x) => x.derived && x.offset === 0x50n)).toBeTruthy();
+    expect(a.find((x) => x.text.startsWith('ldr w9'))).toMatchObject({ reg: 'x0', offset: 0n, size: 4 });
   });
 });

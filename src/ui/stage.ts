@@ -1,4 +1,4 @@
-import { getLE, type Machine } from '../core/machine';
+import { getLE, type Machine, type Region } from '../core/machine';
 import type { Loc, Operand, Role, Trace } from '../core/types';
 import { STACK, type BlockInfo, type Setup } from '../setup/eval';
 import { labelPointer } from '../setup/labels';
@@ -50,6 +50,8 @@ export class Stage {
   setup!: Setup;
   ws = { x: [] as number[], v: [] as number[] };
   private abi: (k: 'x' | 'v', n: number) => string = () => '';
+  /** Read-only regions that come with the program (literal pools). */
+  private data: Region[] = [];
   private rows = new Map<string, HTMLElement>();
   private tags = new Map<string, HTMLElement>();
 
@@ -57,8 +59,9 @@ export class Stage {
     public els: { sregs: HTMLElement; vregs: HTMLElement; memin: HTMLElement; tags: HTMLElement; eulanes: HTMLElement; eulabel: HTMLElement; minimap: HTMLElement; mem: HTMLElement },
   ) {}
 
-  build(ws: { x: number[]; v: number[] }, setup: Setup, abi: (k: 'x' | 'v', n: number) => string): void {
+  build(ws: { x: number[]; v: number[] }, setup: Setup, abi: (k: 'x' | 'v', n: number) => string, data: Region[] = []): void {
     this.ws = ws;
+    this.data = data;
     this.setup = setup;
     this.abi = abi;
     this.hosts.clear();
@@ -147,6 +150,7 @@ export class Stage {
     const tags = div('');
     tags.id = 'tags';
     for (const b of this.setup.blocks) memin.appendChild(this.regionEl(b));
+    for (const r of this.data) memin.appendChild(this.dataEl(r));
     memin.appendChild(this.stackEl());
     memin.appendChild(tags);
     this.els.tags = tags;
@@ -207,13 +211,25 @@ export class Stage {
     return el;
   }
 
+  /** A region that comes with the program: words, named by the labels the compiler gave them. */
+  private dataEl(r: Region): HTMLElement {
+    const el = div('region');
+    el.innerHTML = `<div class="rgh"><b>${esc(r.name)}</b> <span class="mono">at ${hex(r.base)} · ${r.bytes.length} bytes</span><span>${r.readonly ? 'literal pool, read-only' : ''}</span></div>`;
+    const items: { off: number; size: number; make: () => HTMLElement }[] = [];
+    for (let o = 0; o + 4 <= r.bytes.length; o += 4) {
+      items.push({ off: o, size: 4, make: () => this.cell(r.base + BigInt(o), 4, 'int', true, r.marks?.[Number(r.base) + o] ?? '', '') });
+    }
+    for (const row of this.rowsOf(r.base, 0, items)) el.appendChild(row);
+    return el;
+  }
+
   private stackEl(): HTMLElement {
     const el = div('region');
-    el.innerHTML = `<div class="rgh"><b>stack</b> <span class="mono">grows downwards · sp at call = ${hex(STACK.top)}</span><span>8-byte cells around the stack pointer</span></div>`;
-    const lo = Number(STACK.top - STACK.base) - 0x40;
+    el.innerHTML = `<div class="rgh"><b>stack</b> <span class="mono">grows downwards · sp at call = ${hex(STACK.top)}</span><span>the frames of the running functions sit below that</span></div>`;
+    const lo = Number(STACK.top - STACK.base) - 0x100;
     const items: { off: number; size: number; make: () => HTMLElement }[] = [];
-    for (let o = lo; o < lo + 0x50; o += 8) {
-      items.push({ off: o, size: 8, make: () => this.cell(STACK.base + BigInt(o), 8, 'bytes', false, o === Number(STACK.top - STACK.base) ? 'sp at call' : '', '') });
+    for (let o = lo; o < lo + 0x150; o += 4) {
+      items.push({ off: o, size: 4, make: () => this.cell(STACK.base + BigInt(o), 4, 'int', true, o === Number(STACK.top - STACK.base) ? 'sp at call' : '', '') });
     }
     for (const r of this.rowsOf(STACK.base, lo, items)) el.appendChild(r);
     return el;
@@ -287,7 +303,17 @@ export class Stage {
   }
 
   // ---------- state ----------
-  private pointerLabel = (v: bigint): string | null => labelPointer(this.setup, v);
+  private pointerLabel = (v: bigint): string | null => {
+    const l = labelPointer(this.setup, v);
+    if (l) return l;
+    for (const r of this.data) {
+      if (v < r.base || v > r.base + BigInt(r.bytes.length)) continue;
+      const off = Number(v - r.base);
+      const mark = r.marks?.[Number(v)];
+      return mark ? `→ ${mark}` : `→ ${r.name} + ${hex(BigInt(off))}`;
+    }
+    return null;
+  };
 
   setReg(n: number, m: Machine): void {
     const row = this.rows.get(`x${n}`);

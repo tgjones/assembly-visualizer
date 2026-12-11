@@ -2,12 +2,13 @@ import { MemoryError, type Machine } from '../../../core/machine';
 import type { Trace } from '../../../core/types';
 import type { Instruction, Program } from '../ast';
 import { Ctx, ExecError, type Handler } from '../common';
+import { addressHandlers } from './address';
 import { aluHandlers } from './alu';
 import { branchHandlers } from './branch';
 import { loadstoreHandlers } from './loadstore';
 import { simdHandlers } from './simd';
 
-const HANDLERS: Record<string, Handler> = { ...aluHandlers, ...branchHandlers, ...loadstoreHandlers, ...simdHandlers };
+const HANDLERS: Record<string, Handler> = { ...aluHandlers, ...addressHandlers, ...branchHandlers, ...loadstoreHandlers, ...simdHandlers };
 
 export const keyOf = (i: Instruction): string => (i.mnem === 'b.cond' ? 'b.cond' : i.arr ? `${i.mnem}.${i.arr}` : i.mnem);
 

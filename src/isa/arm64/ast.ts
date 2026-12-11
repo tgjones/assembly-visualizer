@@ -22,8 +22,10 @@ export interface ImmOp {
   tok: number;
   shiftTok?: number;
   text: string;
-  /** True for a bare 16-digit hex (the disassembler form of a movi byte mask). */
+  /** True for a bare 16-digit hex (the compiler's form of a movi byte mask). */
   bare16?: boolean;
+  /** `:lo12:name`: the low 12 bits of a label's address; `v` is filled in when the program is linked. */
+  lo12?: string;
 }
 export interface MemOp {
   k: 'mem';
@@ -33,6 +35,8 @@ export interface MemOp {
   tok: number;
   postTok?: number;
   text: string;
+  /** `[reg, :lo12:name]`: `off` is the low 12 bits of the label's address, filled in when the program is linked. */
+  lo12?: string;
 }
 export interface TargetOp {
   k: 'target';
@@ -55,7 +59,20 @@ export interface Instruction {
   text: string;
 }
 
+export interface LabelInfo {
+  kind: 'code' | 'data';
+  addr: number;
+}
+
 export interface Program {
   ins: Instruction[];
   byPc: Map<number, number>;
+  /** Where the run starts: `main`, else the first instruction. */
+  entry: number;
+  labels: Map<string, LabelInfo>;
+  /** Data placed by directives (`.word`, `.string` ...), as a read-only region; null when there is none. */
+  data: { base: bigint; bytes: Uint8Array } | null;
 }
+
+/** Address of the data region. Code addresses are synthetic (4 bytes per instruction, from 0) and far below it. */
+export const DATA_BASE = 0x10000;

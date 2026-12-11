@@ -4,7 +4,6 @@ import { ExecError } from '../isa/arm64/common';
 import { buildMachine, evaluateSetup } from './eval';
 import { explainFault, hintsFor, labelPointer } from './labels';
 import { parseSetup, printSetup, setCount } from './lang';
-import { readFileSync } from 'node:fs';
 
 export const DEFAULT_SETUP = `x0 = &arr
 
@@ -67,8 +66,7 @@ describe('labels, hints and faults', () => {
     expect(labelPointer(s, 0xf000n)).toBe('→ top of stack at call');
   });
   it('checks code accesses against the layout', () => {
-    const asm = readFileSync(new URL('../../assembly.txt', import.meta.url), 'utf8');
-    const p = arm64.parse(asm);
+    const p = arm64.parse('ldr x11, [x0, #0x18]\nadd x8, x0, #0x50\nldr w9, [x8]\nret');
     const hints = hintsFor(arm64.accesses(p.program), s);
     const len = hints.find((h) => h.text.startsWith('ldr x11'))!;
     expect(len).toMatchObject({ status: 'ok', offset: 0x18, size: 8 });

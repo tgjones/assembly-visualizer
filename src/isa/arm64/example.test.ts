@@ -1,0 +1,25 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { arm64 } from './index';
+import { fromSource, run } from './testutil';
+
+const SUM_ARRAY = readFileSync(new URL('../../../examples/sum-array/sum-array.s', import.meta.url), 'utf8');
+
+describe('examples/sum-array (Godbolt output)', () => {
+  it('parses without errors and starts at main', () => {
+    const r = arm64.parse(SUM_ARRAY);
+    expect(r.errors).toEqual([]);
+    const { program } = fromSource(SUM_ARRAY);
+    expect(program.labels.get('main')).toMatchObject({ kind: 'code' });
+    expect(program.entry).toBe(program.labels.get('main')!.addr);
+    expect(program.labels.get('SumArray(ArrayInt*)')!.addr).toBe(0);
+    expect(program.data?.bytes.length).toBe(112);
+  });
+  it('runs from main to the end and returns 684', () => {
+    const { program, machine } = fromSource(SUM_ARRAY);
+    run(machine, program);
+    expect(machine.halted).toMatchObject({ ok: true });
+    expect(machine.halted!.msg).toContain('Function returned');
+    expect(machine.X[0]).toBe(684n);
+  });
+});

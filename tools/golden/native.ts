@@ -22,6 +22,8 @@ export interface NativeCase {
   name: string;
   /** Standard-syntax assembly. */
   asm: string;
+  /** The same program in the syntax of the native (Mach-O) assembler, when it differs. */
+  nativeAsm?: string;
   /** The assembly is a whole function reached with `bl`; it ends with `ret`. */
   call?: boolean;
 }
@@ -63,7 +65,7 @@ function wrapper(i: number, c: NativeCase): string {
   L.push('ldr x9, [x9, #72]');
   // The snippet
   const labels = [...c.asm.matchAll(/^\s*([A-Za-z_]\w*):/gm)].map((m) => m[1]);
-  let body = c.asm;
+  let body = c.nativeAsm ?? c.asm;
   for (const l of labels) body = body.replace(new RegExp(`\\b${l}\\b`, 'g'), `c${i}_${l}`);
   if (c.call) L.push(`bl _fn${i}`);
   else L.push(body);

@@ -107,34 +107,21 @@ add('fmov w/x', 'fmov w3, s1\nfmov x4, d2', vecInputs);
 add('mov.s insert', 'mov v0.s[0], w1\nmov v0.s[3], w1\nmov v1.s[2], wzr', vecInputs);
 add('movi then insert then add', 'movi v0.2d, #0\nmov v0.s[0], w1\nadd v0.4s, v0.4s, v1.4s\naddv s0, v0.4s\nfmov w8, s0', vecInputs);
 
-// The whole function of assembly.txt, converted to standard syntax and called like a C function
-function toStandard(src: string): string {
-  const out: string[] = [];
-  for (const raw of src.split('\n')) {
-    const m = raw.match(/^\s*([0-9a-f]+):\s+(\S+)\s*([^;]*)/i);
-    if (!m) continue;
-    const [, addr, mn] = m;
-    const ops = m[3].trim();
-    let line: string;
-    const sfx = mn.match(/^(add|movi|addv|mov)\.(4s|2d|s)$/);
-    if (sfx && sfx[1] === 'add') line = `add ${ops.split(/,\s*/).map((r) => `${r}.4s`).join(', ')}`;
-    else if (sfx && sfx[1] === 'movi') line = `movi ${ops.replace(/^(v\d+),\s*#0+$/, '$1.2d, #0')}`;
-    else if (sfx && sfx[1] === 'addv') line = `addv ${ops.replace(/(v\d+)$/, '$1.4s')}`;
-    else if (sfx && sfx[1] === 'mov') line = `mov ${ops.replace(/^(v\d+)\[(\d)\]/, '$1.s[$2]')}`;
-    else line = `${mn} ${ops}`;
-    line = line.replace(/0x([0-9a-f]+)$/i, (t) => (/^(b|b\.\w+|bl|cbz|cbnz)$/.test(mn) ? `L_${t.slice(2)}` : t));
-    out.push(`L_${addr}:`, line);
-  }
-  return out.join('\n');
-}
-const ASM = readFileSync(new URL('../../assembly.txt', import.meta.url), 'utf8');
+// SumArray, the function of examples/sum-array, called like a C function. Godbolt's names are made valid for the native assembler.
+const SUM_ARRAY = readFileSync(new URL('../../examples/sum-array/sum-array.s', import.meta.url), 'utf8');
+const sumArray = SUM_ARRAY.slice(0, SUM_ARRAY.indexOf('.LCPI1_0:')).replace('SumArray(ArrayInt*):', 'SumArray:').replace(/\.LBB0_/g, 'LBB0_');
 const lengthInputs: Input[] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 20, 27, 31, 32, 33, 40, 100].flatMap((n) => [1, 2].map((pat): Input => (s) => {
   const r = prng(n * 7 + pat);
   s.x[0] = layout.buf;
-  putLE(s.buf, 0x18, 8, BigInt(n));
-  for (let i = 0; i < n; i++) putLE(s.buf, 0x20 + 4 * i, 4, pat === 1 ? BigInt(i + 1) : BigInt(Math.floor(r() * 2 ** 32)));
+  putLE(s.buf, 0, 4, BigInt(n));
+  for (let i = 0; i < n; i++) putLE(s.buf, 4 + 4 * i, 4, pat === 1 ? BigInt(i + 1) : BigInt(Math.floor(r() * 2 ** 32)));
 }));
-add('assembly.txt function', toStandard(ASM).replace(/bl L_11c/, 'bl L_11c'), lengthInputs, true);
+add('SumArray of examples/sum-array', sumArray, lengthInputs, true);
+
+// A literal pool read with adrp + :lo12:. The native (Mach-O) assembler spells the relocations @PAGE and @PAGEOFF.
+const pool = (reloc: (label: string, kind: 'page' | 'off') => string): string =>
+  `fn:\nadrp x8, tbl\nldr q0, [x8, ${reloc('tbl', 'off')}]\nadrp x9, tbl2\nadd x9, x9, ${reloc('tbl2', 'off')}\nldr q1, [x9]\nldr w10, [x9, #4]\nmov x8, xzr\nmov x9, xzr\nret\n.p2align 4\ntbl:\n.word 1\n.word 2\n.word 3\n.word 4\ntbl2:\n.word 0x80000000\n.word 0xdeadbeef\n.word 7\n.word 8\n`;
+cases.push({ name: 'literal pool: adrp + :lo12:', asm: pool((l) => `:lo12:${l}`), nativeAsm: pool((l) => `${l}@PAGEOFF`).replace(/adrp (x\d+), (\w+)/g, 'adrp $1, $2@PAGE'), inputs: [() => undefined], call: true });
 
 // ---------- the comparison ----------
 function emulate(c: Case, input: State): State {
@@ -142,6 +129,7 @@ function emulate(c: Case, input: State): State {
   if (r.errors.length) throw new Error(`emulator rejected "${c.name}": ${r.errors.map((e) => e.message).join('; ')}`);
   const program = r.program as Program;
   const m = new Machine();
+  arm64.prepare(m, program);
   m.X = input.x.slice();
   m.sp = input.sp;
   m.flags = { n: (input.nzcv >> 3) & 1, z: (input.nzcv >> 2) & 1, c: (input.nzcv >> 1) & 1, v: input.nzcv & 1 };
@@ -149,6 +137,7 @@ function emulate(c: Case, input: State): State {
   m.addRegion({ name: 'buf', base: layout.buf, bytes: input.buf.slice() });
   m.addRegion({ name: 'stack', base: layout.stack, bytes: input.stack.slice() });
   if (c.call) m.X[30] = RETURN_SENTINEL;
+  m.pc = program.entry;
   let n = 0;
   while (!m.halted && program.byPc.has(m.pc)) {
     arm64.step(m, program);

@@ -1,7 +1,7 @@
 import { RETURN_SENTINEL } from '../../../core/machine';
 import type { Flags, Val } from '../../../core/types';
 import type { RegOp, TargetOp } from '../ast';
-import { Ctx, type Handler, gprLoc, hex, isGpr, readGpr } from '../common';
+import { Ctx, type Handler, gprLoc, isGpr, readGpr } from '../common';
 
 const CT: Record<string, { n: string; rule: string; sym: string; test: (f: Flags) => boolean }> = {
   eq: { n: 'equal', rule: 'Z = 1', sym: '==', test: (f) => f.z === 1 },
@@ -35,19 +35,19 @@ function flagQuestion(c: Ctx, cond: string): string {
 
 export const branchHandlers: Record<string, Handler> = {
   b: {
-    check: (i) => (i.ops.length === 1 && i.ops[0].k === 'target' ? null : '"b" needs a target address or label'),
+    check: (i) => (i.ops.length === 1 && i.ops[0].k === 'target' ? null : '"b" needs a label'),
     run(c) {
       const t = tgtOf(c);
       c.role(t.tok, 'tgt', 'jump target');
       c.title = 'Jump';
       c.pseudo = 'goto {0}';
-      c.explain = `Always continues execution at ${hex(BigInt(t.pc!))}, like a goto.`;
+      c.explain = `Always continues execution at ${t.name}, like a goto.`;
       c.P({ t: 'branch', taken: true, from: c.ins.pc, to: t.pc! });
       c.nextPc = t.pc!;
     },
   },
   'b.cond': {
-    check: (i) => (i.ops.length === 1 && i.ops[0].k === 'target' ? null : `"b.${i.cond}" needs a target address or label`),
+    check: (i) => (i.ops.length === 1 && i.ops[0].k === 'target' ? null : `"b.${i.cond}" needs a label`),
     run(c) {
       const t = tgtOf(c);
       const cond = c.ins.cond!;
@@ -59,7 +59,7 @@ export const branchHandlers: Record<string, Handler> = {
       c.title = `Branch if ${info.n}`;
       c.pseudo = `if (${cond}) goto {0}`;
       const lf = c.m.flagsFrom;
-      c.explain = `Reads the condition flags${lf ? ` that \`${lf.text}\` set` : ''}. "${cond}" means ${info.n}, which is true when ${info.rule}.${flagQuestion(c, cond)} If so, jump to ${hex(BigInt(t.pc!))}; otherwise carry on.`;
+      c.explain = `Reads the condition flags${lf ? ` that \`${lf.text}\` set` : ''}. "${cond}" means ${info.n}, which is true when ${info.rule}.${flagQuestion(c, cond)} If so, jump to ${t.name}; otherwise carry on.`;
       const fv: Val = { raw: BigInt(f.n * 8 + f.z * 4 + f.c * 2 + f.v), bits: 4, kind: 'flags', text: nowText(f) };
       c.P({ t: 'formula', lane: 0, label: `condition "${cond}"`, template: `{a} ⇒ ${info.rule}?  {r}` });
       c.P({ t: 'flags', mode: 'read', flags: f }, { t: 'move', from: { k: 'flags' }, to: { k: 'eu', lane: 0, slot: 'a' }, val: fv, role: 'flags' });
@@ -71,16 +71,24 @@ export const branchHandlers: Record<string, Handler> = {
   cbz: cb(true),
   cbnz: cb(false),
   bl: {
-    check: (i) => (i.ops.length === 1 && i.ops[0].k === 'target' ? null : '"bl" needs a target address or label'),
+    check: (i) => (i.ops.length === 1 && i.ops[0].k === 'target' ? null : '"bl" needs a function label'),
     run(c) {
       const t = tgtOf(c);
       c.role(t.tok, 'tgt', 'function to call');
       c.title = 'Call a function';
       c.pseudo = 'x30 = pc + 4;  goto {0}';
-      const cm = c.ins.comment;
-      c.explain = `Calls a function: saves the return address in x30, then jumps. ${cm ? `The comment says this target ${cm}. ` : ''}Calls outside the pasted code aren't simulated, so execution stops here.`;
-      c.end = { ok: false, msg: `Stopped: call to ${hex(BigInt(t.pc!))}${cm ? ` (${cm})` : ''}` };
-      c.nextPc = c.ins.pc;
+      if (t.pc === null) {
+        c.explain = `Calls a function: saves the return address in x30, then jumps. \`${t.name}\` is not in the pasted code (library calls are not simulated), so execution stops here.`;
+        c.end = { ok: false, msg: `Stopped: call to ${t.name} is not simulated` };
+        c.nextPc = c.ins.pc;
+        return;
+      }
+      const ret = BigInt(c.ins.pc + 4);
+      c.explain = `Calls \`${t.name}\`: saves the address of the next instruction in x30 (the link register) so the function knows where to return to, then jumps to it. A \`ret\` at the end of the function jumps back to x30.`;
+      c.m.X[30] = ret;
+      c.P({ t: 'move', from: { k: 'pc' }, to: { k: 'reg', n: 30 }, val: c.val(ret, 64), role: 'dst' });
+      c.P({ t: 'branch', taken: true, from: c.ins.pc, to: t.pc });
+      c.nextPc = t.pc;
     },
   },
   ret: {
@@ -94,7 +102,10 @@ export const branchHandlers: Record<string, Handler> = {
       if (lr === RETURN_SENTINEL) {
         c.end = { ok: true, msg: `Function returned x0 = ${BigInt.asIntN(64, c.m.X[0])}` };
         c.nextPc = c.ins.pc;
-      } else c.nextPc = Number(lr);
+      } else {
+        c.explain += ' This returns to the instruction after the call.';
+        c.nextPc = Number(lr);
+      }
     },
   },
 };
@@ -113,7 +124,7 @@ function cb(zero: boolean): Handler {
       c.role(t.tok, 'tgt', 'jump target');
       c.title = zero ? 'Branch if zero' : 'Branch if not zero';
       c.pseudo = `if ({0} ${zero ? '==' : '!='} 0) goto {1}`;
-      c.explain = `If ${r.text.toLowerCase()} is ${zero ? '' : 'not '}zero, jump to ${hex(BigInt(t.pc!))}; otherwise carry on with the next instruction. ${zero ? 'Compilers use this for null-pointer checks. ' : ''}It does not touch the flags.`;
+      c.explain = `If ${r.text.toLowerCase()} is ${zero ? '' : 'not '}zero, jump to ${t.name}; otherwise carry on with the next instruction. ${zero ? 'Compilers use this for null-pointer checks. ' : ''}It does not touch the flags.`;
       c.P({ t: 'formula', lane: 0, label: 'test', template: `{a} ${zero ? '==' : '!='} 0 ?  {r}` });
       c.P({ t: 'move', from: gprLoc(r), to: { k: 'eu', lane: 0, slot: 'a' }, val: c.val(v, bits), role: 'src1' });
       c.P({ t: 'produce', lane: 0, val: { raw: taken ? 1n : 0n, bits: 1, kind: 'text', text: taken ? 'yes: jump' : 'no: fall through' } });

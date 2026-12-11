@@ -30,7 +30,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   root.innerHTML = `
   <header>
     <span class="brand">ARM64 Visualizer</span>
-    <button id="setupbtn" title="Describe what the function is called with">⚙ Call setup</button>
+    <button id="setupbtn" title="Only needed to run a function with arguments, when the code has no main">⚙ Call setup</button>
     <div id="sliders"></div>
     <div class="controls">
       <button id="reset" title="Reset (R)">⟲ Reset</button>
@@ -117,7 +117,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   function setupSummary(): void {
     const regs = setup.ast.regs.map((r) => `x${r.reg} = ${r.expr}`).join(', ');
     const blocks = setup.blocks.map((b) => `${b.name} ${b.size} B`).join(' · ');
-    $('setupbtn').textContent = `⚙ Call setup: ${regs || 'no arguments'}${blocks ? ' · ' + blocks : ''}${setup.errors.length ? ' ⚠' : ''}`;
+    $('setupbtn').textContent = regs || blocks ? `⚙ Call setup: ${regs}${regs && blocks ? ' · ' : ''}${blocks}${setup.errors.length ? ' ⚠' : ''}` : `⚙ Call setup (optional)${setup.errors.length ? ' ⚠' : ''}`;
   }
 
   function buildSliders(): void {
@@ -191,9 +191,9 @@ export async function startApp(root: HTMLElement): Promise<void> {
       return;
     }
     machine = buildMachine(setup);
-    machine.pc = parsed.lines[0].pc;
+    isa.prepare(machine, program);
     history = new History(machine);
-    stage.build(isa.workingSet(program), setup, isa.abiRole);
+    stage.build(isa.workingSet(program), setup, isa.abiRole, machine.regions.filter((r) => r.readonly));
     stage.clearEU();
     stage.reconcile(machine);
     computeNext();

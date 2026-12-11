@@ -8,8 +8,8 @@ import { buildMachine, evaluateSetup } from '../setup/eval';
 import { Choreographer } from './choreo';
 import { Stage } from './stage';
 
-const ASM = readFileSync('assembly.txt', 'utf8');
-const SETUP = 'x0 = &arr\narr:\n  header: bytes[24]\n  length: u64 = count(data)\n  data: i32[27] = 1..27\n';
+const ASM = readFileSync('examples/sum-array/sum-array.s', 'utf8');
+const SETUP = '';
 
 // jsdom has no Web Animations API: a flight finishes at once.
 (Element.prototype as unknown as { animate: unknown }).animate = function () {
@@ -22,8 +22,9 @@ function makeStage(): { stage: Stage; choreo: Choreographer; unresolved: string[
   const stage = new Stage({ sregs: $('sregs'), vregs: $('vregs'), memin: $('memin'), tags: $('memin'), eulanes: $('eulanes'), eulabel: $('eulabel'), minimap: $('minimap'), mem: $('mem') });
   const parsed = arm64.parse(ASM);
   const setup = evaluateSetup(SETUP);
-  stage.build(arm64.workingSet(parsed.program), setup, arm64.abiRole);
   const m = buildMachine(setup);
+  arm64.prepare(m, parsed.program);
+  stage.build(arm64.workingSet(parsed.program), setup, arm64.abiRole, m.regions.filter((r) => r.readonly));
   stage.clearEU();
   stage.reconcile(m);
   const unresolved: string[] = [];
@@ -45,7 +46,7 @@ async function runSteps(n: number, phaseMs: number): Promise<{ snaps: string[][]
   const { stage, choreo, unresolved } = makeStage();
   const parsed = arm64.parse(ASM);
   const m = buildMachine(evaluateSetup(SETUP));
-  m.pc = 0;
+  arm64.prepare(m, parsed.program);
   const snaps: string[][] = [];
   let emptySlots = 0;
   for (let i = 0; i < n && !m.halted; i++) {

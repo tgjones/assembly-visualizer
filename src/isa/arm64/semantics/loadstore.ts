@@ -43,36 +43,48 @@ function transfer(c: Ctx, r: RegOp, addr: bigint, load: boolean, role: 'dst' | '
 
 const offText = (m: MemOp): string => `${m.base.text.toLowerCase()} ${sgn(m.off)} ${fmtImm(abs(m.off))}`;
 
-const ldr: Handler = {
-  check(i: Instruction) {
-    const [d, m] = i.ops;
-    if (i.ops.length !== 2 || !okReg(d) || m?.k !== 'mem') return '"ldr" needs a register and a memory operand like [x0, #8]';
-    return null;
-  },
-  run(c) {
-    const [d, mo] = c.ins.ops as [RegOp, MemOp];
-    const size = SIZE[d.cls];
-    const { addr, base } = addressPhases(c, mo);
-    c.mem = { addr, size, write: false };
-    c.role(d.tok, 'dst', 'destination');
-    const pre = d.cls === 'q' ? c.relayout(d.n, '4s') : null;
-    if (pre) c.P(pre);
-    const eff = transfer(c, d, addr, true, 'dst');
-    if (mo.mode === 'pre') {
-      writeGpr(c.m, mo.base, addr);
-      c.P(...eff, { t: 'move', from: { k: 'eu', lane: 0, slot: 'r' }, to: gprLoc(mo.base), val: c.val(addr, 64), role: 'addr' });
-    } else c.P(...eff);
-    if (mo.mode === 'post') writebackPhases(c, mo, (base + mo.off) & 0xffffffffffffffffn, false);
-    const bn = mo.base.text.toLowerCase();
-    c.title = mo.mode === 'post' ? 'Load from memory, then advance the pointer' : mo.mode === 'pre' ? 'Advance the pointer, then load from memory' : 'Load from memory';
-    c.pseudo = mo.mode === 'post' ? `{0} = mem${size * 8}[{1b}];   {1b} = {1b} ${sgn(mo.off)} ${fmtImm(abs(mo.off))}` : `{0} = mem${size * 8}[{1b}${mo.off !== 0n ? ` ${sgn(mo.off)} ${fmtImm(abs(mo.off))}` : ''}]`;
-    c.explain =
-      `Reads ${size} bytes from memory at ${mo.mode === 'post' ? `the address in ${bn}` : mo.off === 0n ? `the address in ${bn}` : offText(mo)} into ${d.text.toLowerCase()}.` +
-      (d.cls === 'q' ? ` q${d.n} is the whole 128-bit v${d.n}, so this loads four 32-bit ints in one go.` : '') +
-      (d.cls === 'w' ? ` Loading into ${d.text.toLowerCase()} fills the low 32 bits of x${d.n} and clears the rest.` : '') +
-      (mo.mode === 'post' ? ` Afterwards it adds ${mo.off} to ${bn}, so ${bn} points at the next chunk: a pointer walking through an array.` : '');
-  },
-};
+function single(load: boolean): Handler {
+  const name = load ? 'ldr' : 'str';
+  return {
+    check(i: Instruction) {
+      const [d, m] = i.ops;
+      if (i.ops.length !== 2 || !okReg(d) || m?.k !== 'mem') return `"${name}" needs a register and a memory operand like [x0, #8]`;
+      return null;
+    },
+    run(c) {
+      const [d, mo] = c.ins.ops as [RegOp, MemOp];
+      const size = SIZE[d.cls];
+      const { addr, base } = addressPhases(c, mo);
+      c.mem = { addr, size, write: !load };
+      c.role(d.tok, load ? 'dst' : 'src1', load ? 'destination' : 'value to store');
+      const pre = d.cls === 'q' ? c.relayout(d.n, '4s') : null;
+      if (pre) c.P(pre);
+      const eff = transfer(c, d, addr, load, load ? 'dst' : 'src1');
+      if (mo.mode === 'pre') {
+        writeGpr(c.m, mo.base, addr);
+        c.P(...eff, { t: 'move', from: { k: 'eu', lane: 0, slot: 'r' }, to: gprLoc(mo.base), val: c.val(addr, 64), role: 'addr' });
+      } else c.P(...eff);
+      if (mo.mode === 'post') writebackPhases(c, mo, (base + mo.off) & 0xffffffffffffffffn, false);
+      const bn = mo.base.text.toLowerCase();
+      const off = mo.lo12 ? `:lo12:${mo.lo12}` : `${sgn(mo.off)} ${fmtImm(abs(mo.off))}`;
+      const where = mo.mode === 'post' ? `the address in ${bn}` : mo.off === 0n && !mo.lo12 ? `the address in ${bn}` : mo.lo12 ? `${bn} + ${fmtImm(mo.off)} (the low 12 bits of \`${mo.lo12}\`'s address)` : offText(mo);
+      const pointer = mo.mode === 'post' ? ` Afterwards it adds ${mo.off} to ${bn}, so ${bn} points at the next chunk: a pointer walking through an array.` : '';
+      if (load) {
+        c.title = mo.mode === 'post' ? 'Load from memory, then advance the pointer' : mo.mode === 'pre' ? 'Advance the pointer, then load from memory' : 'Load from memory';
+        c.pseudo = mo.mode === 'post' ? `{0} = mem${size * 8}[{1b}];   {1b} = {1b} ${sgn(mo.off)} ${fmtImm(abs(mo.off))}` : `{0} = mem${size * 8}[{1b}${mo.off !== 0n ? ` ${off}` : ''}]`;
+        c.explain =
+          `Reads ${size} bytes from memory at ${where} into ${d.text.toLowerCase()}.` +
+          (d.cls === 'q' ? ` q${d.n} is the whole 128-bit v${d.n}, so this loads four 32-bit ints in one go.` : '') +
+          (d.cls === 'w' ? ` Loading into ${d.text.toLowerCase()} fills the low 32 bits of x${d.n} and clears the rest.` : '') +
+          pointer;
+      } else {
+        c.title = mo.mode === 'post' ? 'Store to memory, then advance the pointer' : mo.mode === 'pre' ? 'Advance the pointer, then store to memory' : 'Store to memory';
+        c.pseudo = mo.mode === 'post' ? `mem${size * 8}[{1b}] = {0};   {1b} = {1b} ${sgn(mo.off)} ${fmtImm(abs(mo.off))}` : `mem${size * 8}[{1b}${mo.off !== 0n ? ` ${off}` : ''}] = {0}`;
+        c.explain = `Writes the ${size} bytes of ${d.text.toLowerCase()} to memory at ${where}.` + (d.cls === 'q' ? ' q' + d.n + ' is the whole 128-bit vector register, so this stores four 32-bit ints at once.' : '') + pointer;
+      }
+    },
+  };
+}
 
 function pair(load: boolean): Handler {
   return {
@@ -123,4 +135,4 @@ function pair(load: boolean): Handler {
   };
 }
 
-export const loadstoreHandlers: Record<string, Handler> = { ldr, ldp: pair(true), stp: pair(false) };
+export const loadstoreHandlers: Record<string, Handler> = { ldr: single(true), str: single(false), ldp: pair(true), stp: pair(false) };

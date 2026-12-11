@@ -34,7 +34,7 @@ function workingSet(program: Program): { x: number[]; v: number[] } {
 
 /**
  * Static scan: accesses through argument registers (x0..x7) with a known constant offset, found by walking the
- * code from its first instruction along every branch (each instruction once) and following simple
+ * code from its entry along every branch (each instruction once) and following simple
  * `add xN, x0, #imm` derivations. Any other write to a tracked register forgets it on that path.
  */
 function accesses(program: Program): MemAccess[] {
@@ -43,7 +43,7 @@ function accesses(program: Program): MemAccess[] {
   const start: Derived = new Map();
   for (let r = 0; r < 8; r++) start.set(r, { root: r, off: 0n });
   const seen = new Set<number>();
-  const work: [number, Derived][] = [[0, start]];
+  const work: [number, Derived][] = [[program.byPc.get(program.entry) ?? 0, start]];
   while (work.length) {
     const [idx, d0] = work.pop()!;
     if (idx >= program.ins.length || seen.has(idx)) continue;
@@ -61,7 +61,7 @@ function accesses(program: Program): MemAccess[] {
       }
     }
     const dst = ins.ops[0];
-    const writes = !['cmp', 'tst', 'stp', 'cbz', 'cbnz', 'b', 'b.cond', 'bl', 'ret'].includes(ins.mnem);
+    const writes = !['cmp', 'tst', 'stp', 'str', 'cbz', 'cbnz', 'b', 'b.cond', 'bl', 'ret'].includes(ins.mnem);
     if (writes && dst && dst.k === 'reg' && (dst.cls === 'x' || dst.cls === 'w') && !dst.sp && !dst.zr && !ins.arr) {
       const src = ins.ops[1];
       const imm = ins.ops[2];
@@ -76,8 +76,9 @@ function accesses(program: Program): MemAccess[] {
       }
     }
     const t = ins.ops.find((o) => o.k === 'target');
-    if (t && t.k === 'target' && ins.mnem !== 'bl' && t.pc !== null) work.push([program.byPc.get(t.pc) ?? -1, derived]);
-    if (ins.mnem !== 'b' && ins.mnem !== 'ret' && ins.mnem !== 'bl') work.push([idx + 1, derived]);
+    if (t && t.k === 'target' && ins.mnem !== 'bl' && ins.mnem !== 'adrp' && ins.mnem !== 'adr' && t.pc !== null) work.push([program.byPc.get(t.pc) ?? -1, derived]);
+    if (ins.mnem === 'bl') for (let r = 0; r < 19; r++) derived.delete(r); // a call may change every caller-saved register
+    if (ins.mnem !== 'b' && ins.mnem !== 'ret') work.push([idx + 1, derived]);
   }
   return out.sort((a, b) => a.line - b.line);
 }
@@ -85,6 +86,14 @@ function accesses(program: Program): MemAccess[] {
 export const arm64: Isa = {
   name: 'ARM64',
   parse: (src) => parseProgram(src),
+  prepare(m, program) {
+    const p = program as Program;
+    m.pc = p.entry;
+    if (!p.data) return;
+    const marks: Record<number, string> = {};
+    for (const [name, l] of p.labels) if (l.kind === 'data') marks[l.addr] = name;
+    m.addRegion({ name: 'data', base: p.data.base, bytes: p.data.bytes.slice(), readonly: true, marks });
+  },
   step: (m: Machine, program: unknown) => step(m, program as Program),
   workingSet: (p) => workingSet(p as Program),
   abiRole,
