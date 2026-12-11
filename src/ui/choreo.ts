@@ -110,7 +110,7 @@ export class Choreographer {
         else stage.hosts.get('flags')?.closest('.reg')?.classList.add('hit');
         return;
       case 'relayout':
-        stage.relayout(e.v, e.arr);
+        stage.relayout(e.v, e.arr, e.blank);
         if (ms) await this.sleep(ms * 0.4);
         return;
       case 'branch':

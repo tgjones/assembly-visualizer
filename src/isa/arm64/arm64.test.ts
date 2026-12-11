@@ -141,6 +141,16 @@ describe('semantics', () => {
     expect(t.phases[0][0]).toMatchObject({ t: 'formula', template: '{a} + ({b} << 2) = {r}' });
     expect(t.operands.map((o) => o.role)).toEqual(['dst', 'src1', 'src2', 'src2']);
   });
+  it('a whole-register overwrite changes the vector layout without reinterpreting the old bytes', () => {
+    const { program } = load('movi v2.2d, #0\nadd v2.4s, v2.4s, v2.4s\nret');
+    const m = machine();
+    const [movi, add] = run(m, program);
+    const relayout = (t: typeof movi) => t.phases.flat().find((e) => e.t === 'relayout');
+    expect(relayout(movi)).toMatchObject({ v: 2, arr: '2d', blank: true });
+    // v2 is also a source of the add, so its old bytes are real data in the new layout.
+    expect(relayout(add)).toMatchObject({ v: 2, arr: '4s' });
+    expect(relayout(add)).not.toHaveProperty('blank');
+  });
   it('ldp/stp prologue and epilogue round-trip', () => {
     const { program } = load('stp x29, x30, [sp, #-0x10]!\nmov x29, sp\nldp x29, x30, [sp], #0x10\nret');
     const m = machine();

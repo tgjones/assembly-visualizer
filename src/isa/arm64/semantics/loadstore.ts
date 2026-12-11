@@ -57,7 +57,7 @@ function single(load: boolean): Handler {
       const { addr, base } = addressPhases(c, mo);
       c.mem = { addr, size, write: !load };
       c.role(d.tok, load ? 'dst' : 'src1', load ? 'destination' : 'value to store');
-      const pre = d.cls === 'q' ? c.relayout(d.n, '4s') : null;
+      const pre = d.cls === 'q' ? c.relayout(d.n, '4s', load) : null;
       if (pre) c.P(pre);
       const eff = transfer(c, d, addr, load, load ? 'dst' : 'src1');
       if (mo.mode === 'pre') {
@@ -102,7 +102,7 @@ function pair(load: boolean): Handler {
       c.mem = { addr, size: size * 2, write: !load };
       c.role(r1.tok, load ? 'dst' : 'src1', load ? 'first destination' : 'first value to store');
       c.role(r2.tok, load ? 'dst2' : 'src2', load ? 'second destination' : 'second value to store');
-      const pre = r1.cls === 'q' ? [c.relayout(r1.n, '4s'), c.relayout(r2.n, '4s')] : [];
+      const pre = r1.cls === 'q' ? [c.relayout(r1.n, '4s', load), c.relayout(r2.n, '4s', load)] : [];
       c.P(...pre);
       const eff = [...transfer(c, r1, addr, load, load ? 'dst' : 'src1'), ...transfer(c, r2, addr + BigInt(size), load, load ? 'dst2' : 'src2')];
       if (mo.mode === 'pre') {

@@ -26,7 +26,7 @@ export const simdHandlers: Record<string, Handler> = {
       c.pseudo = '{0}[0] = {0}[1] = {1}';
       c.explain = `".2d" means "treat v${d.n} as 2 lanes of 64 bits". Both lanes get the constant ${v === 0n ? '0, which clears all 128 bits. Compilers do this to zero a vector accumulator before a loop.' : hex(v)}.`;
       c.note = '';
-      const pre = c.relayout(d.n, '2d');
+      const pre = c.relayout(d.n, '2d', true);
       if (pre) c.P(pre);
       c.m.setLane(d.n, 0, 64, v);
       c.m.setLane(d.n, 1, 64, v);
@@ -44,7 +44,7 @@ export const simdHandlers: Record<string, Handler> = {
       c.title = 'Add, 4 lanes at once (SIMD)';
       c.pseudo = '{0}[i] = {1}[i] + {2}[i]     for i = 0, 1, 2, 3';
       c.explain = `".4s" means 4 lanes of 32 bits. One instruction does four separate additions side by side: each lane of v${a.n} is added to the matching lane of v${b.n}. This is SIMD: Single Instruction, Multiple Data.`;
-      const pre = [...new Set([a.n, b.n, d.n])].map((v) => c.relayout(v, '4s'));
+      const pre = [...new Set([a.n, b.n, d.n])].map((v) => c.relayout(v, '4s', v === d.n && v !== a.n && v !== b.n));
       c.P(...pre);
       const av = LANES.map((i) => c.m.getLane(a.n, i, 32));
       const bv = LANES.map((i) => c.m.getLane(b.n, i, 32));
@@ -77,7 +77,7 @@ export const simdHandlers: Record<string, Handler> = {
       c.P({ t: 'produce', lane: 0, val: c.val(sum, 32) });
       c.m.V[d.n] = new Uint8Array(16);
       c.m.setLane(d.n, 0, 32, sum);
-      const post = c.relayout(d.n, '4s');
+      const post = c.relayout(d.n, '4s', true);
       c.P(post, { t: 'move', from: { k: 'eu', lane: 0, slot: 'r' }, to: L(d.n, 0), val: c.val(sum, 32), role: 'dst' }, { t: 'zero', v: d.n, fromLane: 1 });
     },
   },

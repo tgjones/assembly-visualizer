@@ -106,7 +106,8 @@ export class Stage {
     return this.arr[v] === '2d' ? { n: 2, bits: 64 } : { n: 4, bits: 32 };
   }
 
-  buildLanes(v: number, animate: boolean): void {
+  /** `blank` lanes show a placeholder until a value lands, for registers the instruction overwrites whole. */
+  buildLanes(v: number, animate: boolean, blank = false): void {
     const row = this.rows.get(`v${v}`);
     if (!row) return;
     const lanes = row.querySelector<HTMLElement>('.lanes')!;
@@ -121,7 +122,7 @@ export class Stage {
       lanes.appendChild(lane);
       const host = lane.querySelector<HTMLElement>('.lv')!;
       this.hosts.set(`l:${v}:${i}`, host);
-      setHostText(host, BigInt.asIntN(bits, getLE(this.bytes[v], (i * bits) / 8, bits / 8)).toString());
+      setHostText(host, blank ? '·' : BigInt.asIntN(bits, getLE(this.bytes[v], (i * bits) / 8, bits / 8)).toString());
     }
     if (animate) {
       lanes.classList.add('re');
@@ -138,9 +139,10 @@ export class Stage {
     }
   }
 
-  relayout(v: number, arr: string): void {
+  relayout(v: number, arr: string, blank = false): void {
     this.arr[v] = arr;
-    this.buildLanes(v, true);
+    if (blank) this.bytes[v].fill(0);
+    this.buildLanes(v, true, blank);
   }
 
   private buildMemory(): void {

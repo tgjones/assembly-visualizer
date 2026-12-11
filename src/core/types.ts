@@ -37,7 +37,7 @@ export type Effect =
   /** The flags are written (`write`) or read by a branch (`read`). */
   | { t: 'flags'; mode: 'write' | 'read'; flags: Flags }
   /** A vector register changes its lane arrangement. */
-  | { t: 'relayout'; v: number; arr: string }
+  | { t: 'relayout'; v: number; arr: string; blank?: boolean }
   | { t: 'branch'; taken: boolean; from: number; to: number }
   /** Lanes from `fromLane` upwards in a vector register are cleared. */
   | { t: 'zero'; v: number; fromLane: number }

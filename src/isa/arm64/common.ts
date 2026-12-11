@@ -73,11 +73,14 @@ export class Ctx {
     raw = BigInt.asUintN(bits, raw);
     return { raw, bits, kind: bits === 64 && this.m.isPointer(raw) ? 'ptr' : 'int', text };
   }
-  /** Makes sure the vector register is laid out as `arr`; returns the effect that shows the change. */
-  relayout(v: number, arr: string): Effect | null {
+  /**
+   * Makes sure the vector register is laid out as `arr`; returns the effect that shows the change.
+   * `overwritten` says the instruction replaces all of the register, so its old bytes are not shown in the new layout.
+   */
+  relayout(v: number, arr: string, overwritten = false): Effect | null {
     if (this.m.arr[v] === arr) return null;
     this.m.arr[v] = arr;
-    return { t: 'relayout', v, arr };
+    return overwritten ? { t: 'relayout', v, arr, blank: true } : { t: 'relayout', v, arr };
   }
 
   operands(): Operand[] {
