@@ -119,16 +119,14 @@ export function addressPhases(c: Ctx, mo: MemOp): { addr: bigint; base: bigint; 
   const addr = (base + off) & M64;
   const baseLoc = gprLoc(mo.base);
   c.role(mo.tok, 'addr', 'memory address');
+  // With nothing to add the address is the base register itself: no calculation to show.
   if (off !== 0n) {
-    c.P({ t: 'formula', lane: 0, label: 'address', template: `{a} ${sgn(off)} {b} = {r}` });
+    const label = mo.lo12 ? `address: page + offset of ${mo.lo12}` : 'address';
+    c.P({ t: 'formula', lane: 0, label, template: `{a} ${sgn(off)} {b} = {r}` });
     c.P(
       { t: 'move', from: baseLoc, to: { k: 'eu', lane: 0, slot: 'a' }, val: c.val(base, 64), role: 'addr' },
       { t: 'move', from: { k: 'imm', tok: mo.tok }, to: { k: 'eu', lane: 0, slot: 'b' }, val: c.val(abs(off), 64, fmtImm(abs(off))), role: 'addr' },
     );
-    c.P({ t: 'produce', lane: 0, val: c.val(addr, 64) });
-  } else {
-    c.P({ t: 'formula', lane: 0, label: 'address', template: '{a} = {r}' });
-    c.P({ t: 'move', from: baseLoc, to: { k: 'eu', lane: 0, slot: 'a' }, val: c.val(base, 64), role: 'addr' });
     c.P({ t: 'produce', lane: 0, val: c.val(addr, 64) });
   }
   return { addr, base, evalRaw: addr };
