@@ -36,6 +36,8 @@ section { min-height: 0; min-width: 0; display: flex; flex-direction: column; bo
 .cur-line-glyph { border-left: 3px solid var(--src1); }
 .next-line { background: rgba(78, 168, 255, 0.06); }
 .next-line-glyph { border-left: 3px dashed rgba(78, 168, 255, 0.55); }
+.run-here { cursor: pointer; }
+.run-here::before { content: ''; display: block; width: 0; height: 0; margin: 6px 0 0 5px; border-left: 9px solid var(--src1); border-top: 5px solid transparent; border-bottom: 5px solid transparent; opacity: 0.85; }
 .cnt-after { color: var(--src2); opacity: 0.85; font-size: 0.8em; margin-left: 1.2em; }
 
 /* center */

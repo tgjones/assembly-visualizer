@@ -58,7 +58,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     </div>
   </header>
   <main id="main">
-    <section><div class="paneh">Code <button id="collapse" title="Collapse the code pane">⟨⟩</button></div><div id="codewrap"><div id="editor"></div></div></section>
+    <section><div class="paneh">Code <span class="note" id="jumpnote"></span> <button id="collapse" title="Collapse the code pane">⟨⟩</button></div><div id="codewrap"><div id="editor"></div></div></section>
     <section id="center">
       <div id="strip"></div>
       <div id="eu"><div class="al"><b>Execution unit</b><span id="eulabel">idle</span></div><div id="eulanes"></div></div>
@@ -75,6 +75,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
 
   const stage = new Stage({ sregs: $('sregs'), vregs: $('vregs'), memin: $('memin'), tags: $('memin'), eulanes: $('eulanes'), eulabel: $('eulabel'), minimap: $('minimap'), mem: $('mem') });
   const editor = new CodeEditor($('editor'), code, (t) => { code = t; scheduleReload(); });
+  editor.onRunTo = (pc) => void runTo(pc);
   const choreo = new Choreographer(stage, $('overlay'), {
     imm: (tok) => $('strip').querySelector<HTMLElement>(`.tok[data-tok="${tok}"]`),
   });
@@ -101,6 +102,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
    */
   function render(running = false): void {
     if (!machine || !history) return;
+    $('jumpnote').textContent = '';
     const strip = $('strip');
     const ended = machine.halted;
     const upcoming = next && 'trace' in next ? next.trace : null;
@@ -239,6 +241,48 @@ export async function startApp(root: HTMLElement): Promise<void> {
     }
     pause();
     render();
+  }
+
+  /** Longest fast-forward, so a loop that never reaches the line cannot hang the page or fill memory. */
+  const RUN_TO_LIMIT = 50_000;
+
+  /** Runs, without animation, until the instruction at `pc` is next to run. It always takes at least one step, so a line in a loop moves on to its next pass. */
+  async function runTo(pc: number): Promise<void> {
+    if (busy || running || !machine || !history || !program) return;
+    const at = epoch;
+    busy = true;
+    let n = 0;
+    let faulted = false;
+    while (n < RUN_TO_LIMIT && !machine.halted) {
+      const m = machine.clone();
+      let trace;
+      try {
+        trace = isa.step(m, program);
+      } catch {
+        faulted = true;
+        break;
+      }
+      history.push(m, trace);
+      machine = m;
+      n++;
+      if (!machine.halted && machine.pc === pc) break;
+      if (n % 2000 === 0) {
+        await new Promise((r) => setTimeout(r));
+        if (at !== epoch) return;
+      }
+    }
+    busy = false;
+    const reached = !!machine && !machine.halted && machine.pc === pc && n > 0;
+    if (n > 0) {
+      const last = history.lastTrace();
+      if (last) {
+        stage.reconcile(history.previous()!);
+        await choreo.play(last, machine, 0);
+      }
+    }
+    computeNext();
+    render();
+    if (!reached) $('jumpnote').textContent = faulted ? 'Stopped at an error before that line' : machine.halted ? 'The program ended before reaching that line' : 'Gave up before reaching that line';
   }
 
   async function updateHash(): Promise<void> {

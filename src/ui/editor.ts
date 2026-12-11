@@ -97,11 +97,28 @@ export class CodeEditor {
   private counts: Record<number, number> = {};
   private style = document.createElement('style');
   private known = new Set<number>();
+  private hover: monaco.editor.IEditorDecorationsCollection;
+  /** Called with the pc of the instruction whose "run to here" button was clicked. */
+  onRunTo: ((pc: number) => void) | null = null;
 
   constructor(host: HTMLElement, text: string, onChange: (t: string) => void) {
     document.head.appendChild(this.style);
-    this.te = createTextEditor(host, 'arm64asm', text, { lineNumbers: 'off', lineDecorationsWidth: 12, lineNumbersMinChars: 0, wordWrap: 'off' }, onChange);
+    this.te = createTextEditor(host, 'arm64asm', text, { lineNumbers: 'off', glyphMargin: true, lineDecorationsWidth: 12, lineNumbersMinChars: 0, wordWrap: 'off' }, onChange);
     this.deco = this.te.editor.createDecorationsCollection();
+    this.hover = this.te.editor.createDecorationsCollection();
+    const ed = this.te.editor;
+    const pcAt = (line: number): number | null => this.lines.find((l) => l.srcLine === line - 1)?.pc ?? null;
+    ed.onMouseMove((e) => {
+      const line = e.target.position?.lineNumber;
+      const inGutter = e.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || e.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS;
+      this.hover.set(line && (inGutter || e.target.type === monaco.editor.MouseTargetType.CONTENT_TEXT) && pcAt(line) !== null ? [{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: 'run-here', glyphMarginHoverMessage: { value: 'Run to here' } } }] : []);
+    });
+    ed.onMouseLeave(() => this.hover.clear());
+    ed.onMouseDown((e) => {
+      if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || !e.target.position) return;
+      const pc = pcAt(e.target.position.lineNumber);
+      if (pc !== null) this.onRunTo?.(pc);
+    });
   }
 
   setProgram(lines: ProgramLine[]): void {
