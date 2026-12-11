@@ -14,6 +14,22 @@ const FLAG_RE = /N(\d) Z(\d) C(\d) V(\d)/;
 const LEAD = 0.8;
 
 /** Turns a trace into a timeline of moves of persistent value elements. */
+/**
+ * Where the chip will sit once it lands. A host can be much wider than its value (a register's value is left-aligned),
+ * so the chip is measured in place instead of flying to the middle of the host and jumping.
+ */
+function landingRect(dst: HTMLElement, chip: HTMLElement): DOMRect {
+  const old = dst.querySelector<HTMLElement>(':scope > .val');
+  const probe = chip.cloneNode(true) as HTMLElement;
+  probe.style.visibility = 'hidden';
+  if (old) old.style.display = 'none';
+  dst.appendChild(probe);
+  const r = probe.getBoundingClientRect();
+  probe.remove();
+  if (old) old.style.display = '';
+  return r;
+}
+
 export class Choreographer {
   private anims = new Set<Animation>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
@@ -178,7 +194,7 @@ export class Choreographer {
     }
     dst.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     const from = (src?.querySelector(':scope > .val') ?? src ?? dst).getBoundingClientRect();
-    const to = dst.getBoundingClientRect();
+    const to = isSlot ? dst.getBoundingClientRect() : landingRect(dst, clone);
     clone.classList.add('flying');
     this.overlay.appendChild(clone);
     if (src) src.querySelector(':scope > .val')?.classList.add('hit');
