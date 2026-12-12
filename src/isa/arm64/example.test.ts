@@ -23,3 +23,19 @@ describe('examples/sum-array (Godbolt output)', () => {
     expect(machine.X[0]).toBe(684n);
   });
 });
+
+const COPY_ADD = readFileSync(new URL('../../../examples/copy-add/copy-add.s', import.meta.url), 'utf8');
+
+describe('examples/copy-add (Godbolt output)', () => {
+  it('parses without errors and starts at main', () => {
+    expect(arm64.parse(COPY_ADD).errors).toEqual([]);
+    const { program } = fromSource(COPY_ADD);
+    expect(program.entry).toBe(program.labels.get('main')!.addr);
+  });
+  it('runs from main to the end and returns 14', () => {
+    const { program, machine } = fromSource(COPY_ADD);
+    run(machine, program);
+    expect(machine.halted).toMatchObject({ ok: true });
+    expect(machine.X[0]).toBe(14n);
+  });
+});

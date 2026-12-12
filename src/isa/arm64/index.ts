@@ -23,7 +23,10 @@ function workingSet(program: Program): { x: number[]; v: number[] } {
     };
     for (const o of ins.ops) {
       if (o.k === 'reg') add(o);
-      if (o.k === 'mem') add(o.base);
+      if (o.k === 'mem') {
+        add(o.base);
+        if (o.index) add(o.index.reg);
+      }
     }
   }
   const sort = (s: Set<number>): number[] => [...s].sort((a, b) => a - b);

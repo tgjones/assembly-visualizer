@@ -169,6 +169,18 @@ describe('semantics', () => {
     expect(m.X[3]).toBe(77n);
     expect(m.read(0x1014n + 8n, 4)).toBe(9n);
   });
+  it('addresses memory with a register offset, ldrsw sign-extends, ldur/stur take an unscaled offset', () => {
+    const { program } = load('mov x1, #0x1000\nmov x2, #3\nmov w3, #-5\nstr w3, [x1, x2, lsl #2]\nldrsw x4, [x1, x2, lsl #2]\nmov w5, #-1\nmov x8, #0x1010\nstur w3, [x1, #1]\nldur w6, [x1, #1]\nldr w7, [x8, w5, sxtw #2]');
+    const m = machine({ regions: [{ name: 'buf', base: 0x1000n, bytes: new Uint8Array(64) }] });
+    run(m, program, 10);
+    expect(m.read(0x100cn, 4)).toBe(0xfffffffbn);
+    expect(m.X[4]).toBe(0xfffffffffffffffbn);
+    expect(m.X[6]).toBe(0xfffffffbn);
+    expect(m.X[7]).toBe(0xfffffffbn);
+  });
+  it('rejects a w register offset without an extend', () => {
+    expect(arm64.parse('ldr x0, [x1, w2]').errors[0].message).toMatch(/uxtw or sxtw/);
+  });
   it('bl calls and ret returns to the instruction after it', () => {
     const { program, machine: m } = fromSource('inc:\n add x0, x0, #1\n ret\nmain:\n mov x19, x30\n mov x0, #1\n bl inc\n bl inc\n mov x30, x19\n ret');
     const traces = run(m, program);

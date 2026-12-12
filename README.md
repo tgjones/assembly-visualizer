@@ -13,8 +13,8 @@ Everything runs in the browser; the site is static and hosted on GitHub Pages.
    (`.LBB0_3:`, `SumArray(ArrayInt*):`), comments, directives and literal pools (`adrp` with `:lo12:`, `.word`) work.
    The run starts at `main`, or at the first instruction when there is no `main`; `bl` really calls a function in the
    pasted code and `ret` returns. Calls to functions that are not in the code (`printf`, `malloc`, ...) are not
-   simulated and stop the run. Errors are marked in the editor. The default example is
-   [`examples/sum-array`](examples/sum-array).
+   simulated and stop the run. Errors are marked in the editor. The examples are in
+   [`examples/`](examples); the picker in the header switches between them, and `sum-array` is the default.
 2. **Step** (→), **Back** (←), **Run** (Space), **Reset** (R), and the speed menu. **Share** copies a link that
    contains the program. Links made before the Godbolt format show a parse error: the old
    `addr:` disassembly style is no longer read.

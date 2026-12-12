@@ -117,11 +117,26 @@ export class Ctx {
 /** The effective address of a memory operand, with the effects that show the address calculation. */
 export function addressPhases(c: Ctx, mo: MemOp): { addr: bigint; base: bigint; evalRaw: bigint } {
   const base = readGpr(c.m, mo.base);
+  const baseLoc = gprLoc(mo.base);
+  c.role(mo.tok, 'addr', 'memory address');
+  if (mo.index) {
+    const { reg, extend, shift } = mo.index;
+    const raw = readGpr(c.m, reg);
+    const ext = extend === 'sxtw' ? BigInt.asUintN(64, BigInt.asIntN(32, raw)) : extend === 'uxtw' ? raw & M32 : raw;
+    const scaled = (ext << BigInt(shift)) & M64;
+    const addr = (base + scaled) & M64;
+    const how = [extend !== 'lsl' ? `${extend} (${extend === 'sxtw' ? 'sign' : 'zero'}-extended to 64 bits)` : '', shift ? `shifted left by ${shift}` : ''].filter(Boolean).join(', ');
+    c.P({ t: 'formula', lane: 0, label: how ? `address: base + index (${how})` : 'address: base + index', template: '{a} + {b} = {r}' });
+    c.P(
+      { t: 'move', from: baseLoc, to: { k: 'eu', lane: 0, slot: 'a' }, val: c.val(base, 64), role: 'addr' },
+      { t: 'move', from: gprLoc(reg), to: { k: 'eu', lane: 0, slot: 'b' }, val: c.val(scaled, 64), role: 'addr' },
+    );
+    c.P({ t: 'produce', lane: 0, val: c.val(addr, 64) });
+    return { addr, base, evalRaw: addr };
+  }
   const useOff = mo.mode !== 'post';
   const off = useOff ? mo.off : 0n;
   const addr = (base + off) & M64;
-  const baseLoc = gprLoc(mo.base);
-  c.role(mo.tok, 'addr', 'memory address');
   // With nothing to add the address is the base register itself: no calculation to show.
   if (off !== 0n) {
     const label = mo.lo12 ? `address: page + offset of ${mo.lo12}` : 'address';

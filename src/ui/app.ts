@@ -1,7 +1,7 @@
 import { History } from '../core/history';
 import type { Machine } from '../core/machine';
 import type { ParseError, Trace } from '../core/types';
-import { DEFAULT_CODE } from '../defaults';
+import { DEFAULT_CODE, EXAMPLES } from '../defaults';
 import { arm64 } from '../isa/arm64';
 import type { Isa } from '../isa/types';
 import { explainFault, labelPointer, newMachine } from '../core/start';
@@ -48,6 +48,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   <header>
     <span class="brand">Assembly Visualizer</span>
     <div class="controls">
+      <select id="example" aria-label="Example program">${EXAMPLES.map((e) => `<option value="${e.id}">${e.name}</option>`).join('')}<option value="" hidden>Custom</option></select>
       <button id="reset" title="Reset (R)">⟲ Reset</button>
       <button id="back" title="Step back (←)">◀ Back</button>
       <button id="step" class="primary" title="Step (→)">Step ▶</button>
@@ -74,7 +75,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const $ = <T extends HTMLElement>(id: string): T => root.querySelector<T>('#' + id)!;
 
   const stage = new Stage({ sregs: $('sregs'), vregs: $('vregs'), memin: $('memin'), tags: $('memin'), eulanes: $('eulanes'), eulabel: $('eulabel'), minimap: $('minimap'), mem: $('mem') });
-  const editor = new CodeEditor($('editor'), code, (t) => { code = t; scheduleReload(); });
+  const editor = new CodeEditor($('editor'), code, (t) => { code = t; syncExample(); scheduleReload(); });
   editor.onRunTo = (pc) => void runTo(pc);
   const choreo = new Choreographer(stage, $('overlay'), {
     imm: (tok) => $('strip').querySelector<HTMLElement>(`.tok[data-tok="${tok}"]`),
@@ -290,6 +291,17 @@ export async function startApp(root: HTMLElement): Promise<void> {
     history_replace(h);
   }
   const history_replace = (h: string): void => window.history.replaceState(null, '', '#' + h);
+
+  const exampleSel = $<HTMLSelectElement>('example');
+  const syncExample = (): void => { exampleSel.value = EXAMPLES.find((e) => e.code === code)?.id ?? ''; };
+  exampleSel.addEventListener('change', () => {
+    const ex = EXAMPLES.find((e) => e.id === exampleSel.value);
+    if (!ex) return;
+    code = ex.code;
+    editor.te.setText(code);
+    reload();
+  });
+  syncExample();
 
   $('step').addEventListener('click', () => void stepOnce());
   $('run').addEventListener('click', () => void run());

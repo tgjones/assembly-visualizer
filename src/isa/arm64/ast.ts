@@ -37,6 +37,8 @@ export interface MemOp {
   text: string;
   /** `[reg, :lo12:name]`: `off` is the low 12 bits of the label's address, filled in when the program is linked. */
   lo12?: string;
+  /** `[base, x8, lsl #2]`: a register added to the base, extended and shifted first. `off` is 0 then. */
+  index?: { reg: RegOp; extend: 'lsl' | 'uxtw' | 'sxtw'; shift: number };
 }
 export interface TargetOp {
   k: 'target';

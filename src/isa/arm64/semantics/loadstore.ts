@@ -6,9 +6,9 @@ const SIZE: Record<string, number> = { x: 8, w: 4, q: 16 };
 const okReg = (r: unknown): r is RegOp => isGpr(r as RegOp) || isVec(r as RegOp, 'q');
 
 /** Moves one register-sized chunk between memory and a register, as effects. Returns the effects. */
-function transfer(c: Ctx, r: RegOp, addr: bigint, load: boolean, role: 'dst' | 'dst2' | 'src1' | 'src2'): Effect[] {
+function transfer(c: Ctx, r: RegOp, addr: bigint, load: boolean, role: 'dst' | 'dst2' | 'src1' | 'src2', signExtend = false): Effect[] {
   const out: Effect[] = [];
-  const size = SIZE[r.cls];
+  const size = signExtend ? 4 : SIZE[r.cls];
   if (r.cls === 'q') {
     for (let i = 0; i < 4; i++) {
       const a = addr + BigInt(4 * i);
@@ -29,9 +29,10 @@ function transfer(c: Ctx, r: RegOp, addr: bigint, load: boolean, role: 'dst' | '
   const bits = size * 8;
   const mem: Loc = { k: 'mem', addr, size };
   if (load) {
-    const x = c.m.read(addr, size);
+    const raw = c.m.read(addr, size);
+    const x = signExtend ? BigInt.asUintN(64, BigInt.asIntN(32, raw)) : raw;
     writeGpr(c.m, r, x);
-    out.push({ t: 'move', from: mem, to: gprLoc(r), val: c.val(x, bits), role });
+    out.push({ t: 'move', from: mem, to: gprLoc(r), val: signExtend ? c.val(x, 64) : c.val(x, bits), role });
     if (r.cls === 'w' && !r.zr) out.push({ t: 'zeroUpper', n: r.n });
   } else {
     const x = readGpr(c.m, r);
@@ -43,43 +44,47 @@ function transfer(c: Ctx, r: RegOp, addr: bigint, load: boolean, role: 'dst' | '
 
 const offText = (m: MemOp): string => `${m.base.text.toLowerCase()} ${sgn(m.off)} ${fmtImm(abs(m.off))}`;
 
-function single(load: boolean): Handler {
-  const name = load ? 'ldr' : 'str';
+/** `ldr`/`str` and their unscaled-offset twins `ldur`/`stur`; `ldrsw` loads 32 bits and sign-extends them to 64. */
+function single(load: boolean, name: string, signExtend = false): Handler {
   return {
     check(i: Instruction) {
       const [d, m] = i.ops;
       if (i.ops.length !== 2 || !okReg(d) || m?.k !== 'mem') return `"${name}" needs a register and a memory operand like [x0, #8]`;
+      if (signExtend && (d as RegOp).cls !== 'x') return `"${name}" loads into an x register`;
       return null;
     },
     run(c) {
       const [d, mo] = c.ins.ops as [RegOp, MemOp];
-      const size = SIZE[d.cls];
+      const size = signExtend ? 4 : SIZE[d.cls];
       const { addr, base } = addressPhases(c, mo);
       c.mem = { addr, size, write: !load };
       c.role(d.tok, load ? 'dst' : 'src1', load ? 'destination' : 'value to store');
       const pre = d.cls === 'q' ? c.relayout(d.n, '4s', load) : null;
       if (pre) c.P(pre);
-      const eff = transfer(c, d, addr, load, load ? 'dst' : 'src1');
+      const eff = transfer(c, d, addr, load, load ? 'dst' : 'src1', signExtend);
       if (mo.mode === 'pre') {
         writeGpr(c.m, mo.base, addr);
         c.P(...eff, { t: 'move', from: { k: 'eu', lane: 0, slot: 'r' }, to: gprLoc(mo.base), val: c.val(addr, 64), role: 'addr' });
       } else c.P(...eff);
       if (mo.mode === 'post') writebackPhases(c, mo, (base + mo.off) & 0xffffffffffffffffn, false);
       const bn = mo.base.text.toLowerCase();
-      const off = mo.lo12 ? `:lo12:${mo.lo12}` : `${sgn(mo.off)} ${fmtImm(abs(mo.off))}`;
-      const where = mo.mode === 'post' ? `the address in ${bn}` : mo.off === 0n && !mo.lo12 ? `the address in ${bn}` : mo.lo12 ? `${bn} + ${fmtImm(mo.off)} (the low 12 bits of \`${mo.lo12}\`'s address)` : offText(mo);
+      const ix = mo.index;
+      const ixText = ix ? `${ix.reg.text.toLowerCase()}${ix.extend !== 'lsl' ? ` ${ix.extend}` : ''}${ix.shift ? ` << ${ix.shift}` : ''}` : '';
+      const off = ix ? `+ ${ixText}` : mo.lo12 ? `:lo12:${mo.lo12}` : `${sgn(mo.off)} ${fmtImm(abs(mo.off))}`;
+      const where = ix ? `${bn} + ${ixText}` : mo.mode === 'post' ? `the address in ${bn}` : mo.off === 0n && !mo.lo12 ? `the address in ${bn}` : mo.lo12 ? `${bn} + ${fmtImm(mo.off)} (the low 12 bits of \`${mo.lo12}\`'s address)` : offText(mo);
       const pointer = mo.mode === 'post' ? ` Afterwards it adds ${mo.off} to ${bn}, so ${bn} points at the next chunk: a pointer walking through an array.` : '';
       if (load) {
-        c.title = mo.mode === 'post' ? 'Load from memory, then advance the pointer' : mo.mode === 'pre' ? 'Advance the pointer, then load from memory' : 'Load from memory';
-        c.pseudo = mo.mode === 'post' ? `{0} = mem${size * 8}[{1b}];   {1b} = {1b} ${sgn(mo.off)} ${fmtImm(abs(mo.off))}` : `{0} = mem${size * 8}[{1b}${mo.off !== 0n ? ` ${off}` : ''}]`;
+        c.title = signExtend ? 'Load 32 bits and sign-extend to 64' : mo.mode === 'post' ? 'Load from memory, then advance the pointer' : mo.mode === 'pre' ? 'Advance the pointer, then load from memory' : 'Load from memory';
+        c.pseudo = mo.mode === 'post' ? `{0} = mem${size * 8}[{1b}];   {1b} = {1b} ${sgn(mo.off)} ${fmtImm(abs(mo.off))}` : `{0} = mem${size * 8}[{1b}${mo.off !== 0n || ix ? ` ${off}` : ''}]`;
         c.explain =
           `Reads ${size} bytes from memory at ${where} into ${d.text.toLowerCase()}.` +
           (d.cls === 'q' ? ` q${d.n} is the whole 128-bit v${d.n}, so this loads four 32-bit ints in one go.` : '') +
+          (signExtend ? ` The 32-bit value is sign-extended: its top bit is copied into the upper 32 bits of x${d.n}, so a negative int stays negative as a 64-bit value.` : '') +
           (d.cls === 'w' ? ` Loading into ${d.text.toLowerCase()} fills the low 32 bits of x${d.n} and clears the rest.` : '') +
           pointer;
       } else {
         c.title = mo.mode === 'post' ? 'Store to memory, then advance the pointer' : mo.mode === 'pre' ? 'Advance the pointer, then store to memory' : 'Store to memory';
-        c.pseudo = mo.mode === 'post' ? `mem${size * 8}[{1b}] = {0};   {1b} = {1b} ${sgn(mo.off)} ${fmtImm(abs(mo.off))}` : `mem${size * 8}[{1b}${mo.off !== 0n ? ` ${off}` : ''}] = {0}`;
+        c.pseudo = mo.mode === 'post' ? `mem${size * 8}[{1b}] = {0};   {1b} = {1b} ${sgn(mo.off)} ${fmtImm(abs(mo.off))}` : `mem${size * 8}[{1b}${mo.off !== 0n || ix ? ` ${off}` : ''}] = {0}`;
         c.explain = `Writes the ${size} bytes of ${d.text.toLowerCase()} to memory at ${where}.` + (d.cls === 'q' ? ' q' + d.n + ' is the whole 128-bit vector register, so this stores four 32-bit ints at once.' : '') + pointer;
       }
     },
@@ -90,7 +95,7 @@ function pair(load: boolean): Handler {
   return {
     check(i) {
       const [a, b, m] = i.ops;
-      if (i.ops.length !== 3 || !okReg(a) || !okReg(b) || a.cls !== (b as RegOp).cls || m?.k !== 'mem') {
+      if (i.ops.length !== 3 || !okReg(a) || !okReg(b) || a.cls !== (b as RegOp).cls || m?.k !== 'mem' || m.index) {
         return `"${i.mnem}" needs two registers of the same kind and a memory operand like [sp, #16]`;
       }
       return null;
@@ -135,4 +140,4 @@ function pair(load: boolean): Handler {
   };
 }
 
-export const loadstoreHandlers: Record<string, Handler> = { ldr: single(true), str: single(false), ldp: pair(true), stp: pair(false) };
+export const loadstoreHandlers: Record<string, Handler> = { ldr: single(true, 'ldr'), str: single(false, 'str'), ldur: single(true, 'ldur'), stur: single(false, 'stur'), ldrsw: single(true, 'ldrsw', true), ldp: pair(true), stp: pair(false) };

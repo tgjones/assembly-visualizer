@@ -72,17 +72,26 @@ function parseOperand(t: string, tok: number): Op {
     if (!base || base.cls !== 'x') throw new Err(`"${mem[1]}" cannot be a base register; use an x register or sp`);
     let off = 0n;
     let lo12: string | undefined;
+    let index: MemOp['index'];
     if (mem[2]) {
       const rel = mem[2].trim().match(LO12);
       if (rel) lo12 = rel[1].trim();
       else {
         checkReloc(mem[2].trim());
         const o = parseImm(mem[2].trim(), tok);
-        if (!o) throw new Err(`Register-offset addressing "${mem[2]}" is not supported yet; use [reg, #offset]`);
-        off = o.v;
+        if (o) off = o.v;
+        else {
+          const ix = mem[2].trim().match(/^([xw]\d+|[xw]zr)\s*(?:,\s*(lsl|uxtw|sxtw)(?:\s+#?(\d+))?)?$/i);
+          const reg = ix && parseReg(ix[1], tok);
+          if (!ix || !reg) throw new Err(`Cannot understand the address offset "${mem[2].trim()}"; use #offset, a register, or a register with lsl, uxtw or sxtw`);
+          const extend = (ix[2]?.toLowerCase() ?? 'lsl') as 'lsl' | 'uxtw' | 'sxtw';
+          if (reg.cls === 'w' && extend === 'lsl') throw new Err(`A w register offset needs uxtw or sxtw, as in [x0, ${reg.text}, sxtw #2]`);
+          if (reg.cls === 'x' && extend !== 'lsl') throw new Err(`An x register offset takes lsl, as in [x0, ${reg.text}, lsl #2]`);
+          index = { reg, extend, shift: ix[3] ? +ix[3] : 0 };
+        }
       }
     }
-    const op: MemOp = { k: 'mem', base, off, mode: mem[3] ? 'pre' : 'offset', tok, text: t, lo12 };
+    const op: MemOp = { k: 'mem', base, off, mode: mem[3] ? 'pre' : 'offset', tok, text: t, lo12, index };
     return op;
   }
   const r = parseReg(t, tok);
