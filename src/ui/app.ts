@@ -7,7 +7,7 @@ import type { Isa } from '../isa/types';
 import { dataRegions, explainFault, labelPointer, newMachine } from '../core/start';
 import { Choreographer } from './choreo';
 import { CodeEditor } from './editor';
-import { decodeShare, encodeShare } from './share';
+import { decodeShare, encodeCode, shareHash } from './share';
 import { Stage } from './stage';
 import { renderMore, renderStrip } from './strip';
 import './style.css';
@@ -58,6 +58,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
       <button id="share" title="Copy a link to this program">Share</button>
     </div>
   </header>
+  <div id="sharenote" role="status"></div>
   <main id="main">
     <section><div class="paneh">Code <span class="note" id="isaname"></span> <span class="note" id="jumpnote"></span> <button id="collapse" title="Collapse the code pane">⟨⟩</button></div><div id="codewrap"><div id="editor"></div></div></section>
     <section id="center">
@@ -75,7 +76,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const $ = <T extends HTMLElement>(id: string): T => root.querySelector<T>('#' + id)!;
 
   const stage = new Stage({ sregs: $('sregs'), vregs: $('vregs'), memin: $('memin'), tags: $('memin'), eulanes: $('eulanes'), eulabel: $('eulabel'), minimap: $('minimap'), mem: $('mem') });
-  const editor = new CodeEditor($('editor'), isa, code, (t) => { code = t; syncExample(); scheduleReload(); });
+  const editor = new CodeEditor($('editor'), isa, code, (t) => { setCode(t); syncExample(); scheduleReload(); });
   editor.onRunTo = (pc) => void runTo(pc);
   const choreo = new Choreographer(stage, $('overlay'), {
     imm: (tok) => $('strip').querySelector<HTMLElement>(`.tok[data-tok="${tok}"]`),
@@ -123,6 +124,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     ($('run') as HTMLButtonElement).disabled = stuck && !running;
     ($('back') as HTMLButtonElement).disabled = history.depth === 0 && !busy;
     $('run').textContent = running ? 'Pause ❚❚' : 'Run ▶▶';
+    syncHash();
   }
 
   function computeNext(): void {
@@ -144,7 +146,8 @@ export async function startApp(root: HTMLElement): Promise<void> {
     reloadTimer = setTimeout(reload, ms);
   }
 
-  function reload(): void {
+  /** Starts the program over. `sharedStep` is where a shared link points. */
+  function reload(sharedStep?: number): void {
     epoch++;
     void choreo.cancel();
     running = false;
@@ -182,7 +185,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     render();
     // Let layout settle, then place the pointer tags.
     requestAnimationFrame(() => machine && stage.updateTags(machine));
-    void updateHash();
+    if (sharedStep) void restore(sharedStep);
   }
 
   async function stepOnce(): Promise<void> {
@@ -237,6 +240,8 @@ export async function startApp(root: HTMLElement): Promise<void> {
       render();
       return;
     }
+    // While another step is in progress `stepOnce` returns at once, and the loop below would never yield.
+    if (busy) return;
     running = true;
     editor.setReadOnly(true);
     render();
@@ -249,36 +254,40 @@ export async function startApp(root: HTMLElement): Promise<void> {
     render();
   }
 
-  /** Longest fast-forward, so a loop that never reaches the line cannot hang the page or fill memory. */
-  const RUN_TO_LIMIT = 50_000;
+  /** Longest fast-forward, so a loop that never arrives cannot hang the page or fill memory. */
+  const FAST_FORWARD_LIMIT = 50_000;
 
-  /** Runs, without animation, until the instruction at `pc` is next to run. It always takes at least one step, so a line in a loop moves on to its next pass. */
-  async function runTo(pc: number): Promise<void> {
-    if (busy || running || !machine || !history || !program) return;
+  /**
+   * Runs without animation, at least one step, until `arrived` or the program ends, faults or reaches the limit, and shows
+   * where it got to. Resolves to why it stopped, or to null when it could not start or Back or Reset cancelled it.
+   */
+  async function fastForward(arrived: () => boolean): Promise<'arrived' | 'fault' | 'ended' | 'limit' | null> {
+    if (busy || running || !machine || !history || !program) return null;
     const at = epoch;
     busy = true;
     let n = 0;
-    let faulted = false;
-    while (n < RUN_TO_LIMIT && !machine.halted) {
+    let stop: 'arrived' | 'fault' | 'ended' | 'limit' = 'limit';
+    while (n < FAST_FORWARD_LIMIT && !machine.halted) {
       const m = machine.clone();
       let trace;
       try {
         trace = isa.step(m, program);
       } catch {
-        faulted = true;
+        stop = 'fault';
         break;
       }
       history.push(m, trace);
       machine = m;
       n++;
-      if (!machine.halted && machine.pc === pc) break;
+      if (arrived()) break;
       if (n % 2000 === 0) {
         await new Promise((r) => setTimeout(r));
-        if (at !== epoch) return;
+        if (at !== epoch) return null;
       }
     }
     busy = false;
-    const reached = !!machine && !machine.halted && machine.pc === pc && n > 0;
+    if (n > 0 && arrived()) stop = 'arrived';
+    else if (machine.halted) stop = 'ended';
     if (n > 0) {
       const last = history.lastTrace();
       if (last) {
@@ -288,21 +297,51 @@ export async function startApp(root: HTMLElement): Promise<void> {
     }
     computeNext();
     render();
-    if (!reached) $('jumpnote').textContent = faulted ? 'Stopped at an error before that line' : machine.halted ? 'The program ended before reaching that line' : 'Gave up before reaching that line';
+    return stop;
   }
 
-  async function updateHash(): Promise<void> {
-    const h = await encodeShare({ code });
-    history_replace(h);
+  /** Runs until the instruction at `pc` is next to run. A line in a loop moves on to its next pass. */
+  async function runTo(pc: number): Promise<void> {
+    const stop = await fastForward(() => !machine!.halted && machine!.pc === pc);
+    if (stop && stop !== 'arrived') $('jumpnote').textContent = stop === 'fault' ? 'Stopped at an error before that line' : stop === 'ended' ? 'The program ended before reaching that line' : 'Gave up before reaching that line';
   }
-  const history_replace = (h: string): void => window.history.replaceState(null, '', '#' + h);
+
+  /** Runs to the step a shared link was made at. */
+  async function restore(step: number): Promise<void> {
+    const stop = await fastForward(() => history!.depth === step);
+    if (stop && stop !== 'arrived') $('jumpnote').textContent = 'Could not reach the shared step';
+  }
+
+  /** The code part of the link, kept ready so that Share can copy a link without waiting. */
+  let encoded = '';
+  async function encode(): Promise<void> {
+    const of = code;
+    const result = await encodeCode(of);
+    if (of === code) encoded = result;
+  }
+  function setCode(text: string): void {
+    code = text;
+    void encode();
+  }
+  /** A link to the code and the step it is on. */
+  const link = (): string => `${location.href.split('#')[0]}#${shareHash(encoded, history?.depth ?? 0)}`;
+
+  let hashTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Writes the address once the program has stopped. The delay is because Safari rejects an address that changes very often. */
+  function syncHash(): void {
+    clearTimeout(hashTimer);
+    hashTimer = setTimeout(() => {
+      // While something is still running, the `render` that ends it comes back here.
+      if (history && encoded && !busy && !running) window.history.replaceState(null, '', link());
+    }, 400);
+  }
 
   const exampleSel = $<HTMLSelectElement>('example');
   const syncExample = (): void => { exampleSel.value = EXAMPLES.find((e) => e.code === code)?.id ?? ''; };
   exampleSel.addEventListener('change', () => {
     const ex = EXAMPLES.find((e) => e.id === exampleSel.value);
     if (!ex) return;
-    code = ex.code;
+    setCode(ex.code);
     editor.te.setText(code);
     reload();
   });
@@ -322,11 +361,20 @@ export async function startApp(root: HTMLElement): Promise<void> {
   };
   $('zin').addEventListener('click', () => setZoom(zoom + 0.1));
   $('zout').addEventListener('click', () => setZoom(zoom - 0.1));
+  let noteTimer: ReturnType<typeof setTimeout> | undefined;
   $('share').addEventListener('click', async () => {
-    await updateHash();
-    await navigator.clipboard?.writeText(location.href).catch(() => undefined);
-    $('share').textContent = 'Link copied';
-    setTimeout(() => ($('share').textContent = 'Share'), 1500);
+    let copied = true;
+    try {
+      // Safari only lets a click write to the clipboard before anything has been awaited.
+      await navigator.clipboard.writeText(link());
+    } catch {
+      copied = false;
+    }
+    const note = $('sharenote');
+    note.textContent = copied ? 'Link copied' : 'Could not copy link';
+    note.classList.add('show');
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => note.classList.remove('show'), copied ? 1500 : 4000);
   });
   window.addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement;
@@ -338,5 +386,6 @@ export async function startApp(root: HTMLElement): Promise<void> {
   });
   window.addEventListener('resize', () => machine && stage.updateTags(machine));
   setZoom(zoom);
-  reload();
+  await encode();
+  reload(shared?.step);
 }

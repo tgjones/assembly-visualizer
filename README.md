@@ -28,8 +28,8 @@ Everything runs in the browser; the site is static and hosted on GitHub Pages.
    (`printf`, `malloc`, ...) are not simulated and stop the run. In the memory panel the stack starts with its top part
    and extends downwards as the program uses more of it; memory is shown as integers, floating-point data too. Errors are marked in the editor. The examples are in
    [`examples/`](examples); the picker in the header switches between them, and `sum-array` is the default.
-2. **Step** (→), **Back** (←), **Run** (Space), **Reset** (R), and the speed menu. **Share** copies a link that
-   contains the program. Links made before the Godbolt format show a parse error: the old
+2. **Step** (→), **Back** (←), **Run** (Space), **Reset** (R), and the speed menu. The address bar holds a link to the
+   program and the step you are on, and **Share** copies it. Links made before the Godbolt format show a parse error: the old
    `addr:` disassembly style is no longer read.
 
 ## Develop

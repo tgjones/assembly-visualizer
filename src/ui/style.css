@@ -43,6 +43,9 @@ header { display: flex; gap: 0.9rem; align-items: center; height: 40px; padding:
 .brand { font-weight: 700; }
 .controls { display: flex; gap: 0.4rem; align-items: center; margin-left: auto; }
 .controls .sp { color: var(--muted); font-size: 0.85rem; margin-left: 0.4rem; }
+/* What Share did, in a popout under the button. It is outside the header, which would clip it. */
+#sharenote { position: fixed; top: 44px; right: 0.8rem; z-index: 100; font: 600 0.85rem Inter, system-ui, sans-serif; background: var(--note-bg); color: var(--note-fg); border-radius: 6px; padding: 0.25rem 0.6rem; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); pointer-events: none; opacity: 0; transition: opacity 0.2s; }
+#sharenote.show { opacity: 1; }
 
 main { flex: 1; display: grid; grid-template-columns: var(--codew, 340px) minmax(0, 1fr) 330px; min-height: 0; }
 main.codecollapsed { --codew: 120px; }
