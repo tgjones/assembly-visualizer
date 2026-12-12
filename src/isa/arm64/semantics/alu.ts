@@ -25,7 +25,8 @@ function shape(kind: Kind) {
     if (last.k !== 'reg' && last.k !== 'imm') return `The last operand of "${i.mnem}" must be a register or an immediate`;
     if (last.k === 'reg' && !isGpr(last)) return `"${i.mnem}" works on x or w registers`;
     const cls = (regs[0] as RegOp).cls;
-    if ([...regs, last].some((o) => o.k === 'reg' && o.cls !== cls)) return `Mixed x and w registers in "${i.mnem}"`;
+    if (last.k === 'reg' && last.ext && last.cls !== 'w') return `"${last.ext}" widens a w register`;
+    if ([...regs, last].some((o) => o.k === 'reg' && !(o === last && last.ext) && o.cls !== cls)) return `Mixed x and w registers in "${i.mnem}"`;
     return null;
   };
 }
@@ -63,6 +64,7 @@ function run(kind: Kind) {
     let bLoc: Loc;
     if (bOp.k === 'reg') {
       bv = readGpr(c.m, bOp);
+      if (bOp.ext === 'sxtw') bv = BigInt.asUintN(64, BigInt.asIntN(32, bv));
       bLoc = gprLoc(bOp);
     } else {
       bv = BigInt.asUintN(bits, bOp.v);
@@ -88,7 +90,10 @@ function run(kind: Kind) {
     if (d) c.role(d.tok, 'dst', 'destination');
     c.role(n.tok, 'src1', discard ? 'first value' : 'first source');
     c.role(bOp.tok, 'src2', discard ? 'second value' : 'second source');
-    if (bOp.shiftTok !== undefined) c.role(bOp.shiftTok, 'src2', `shift left by ${sh} (× ${1n << sh})`);
+    if (bOp.shiftTok !== undefined) {
+      const widen = bOp.k === 'reg' && bOp.ext ? `${bOp.ext}: widen to 64 bits (${bOp.ext === 'sxtw' ? 'sign' : 'zero'}-extend)` : '';
+      c.role(bOp.shiftTok, 'src2', widen ? (bOp.shift !== undefined ? `${widen}, then shift left by ${sh}` : widen) : `shift left by ${sh} (× ${1n << sh})`);
+    }
     const tpl = `{a} ${info.sym} ${bOp.shift !== undefined ? `({b} << ${sh})` : '{b}'} = {r}${discard ? '   (result discarded)' : ''}`;
     c.title = info.title;
     c.note = info.note;
@@ -96,7 +101,8 @@ function run(kind: Kind) {
     const P1 = d ? '{2}' : '{1}';
     const Px = bOp.shift !== undefined ? `(${P1} << ${sh})` : P1;
     c.pseudo = discard ? `flags = ${kind === 'cmp' ? 'compare' : kind === 'cmn' ? 'compare negated' : 'test'}({0}, ${bOp.shift !== undefined ? `{1} << ${sh}` : '{1}'})` : `${P0} ${info.sym} ${Px}${setF ? ';   flags = facts about the result' : ''}`;
-    const shiftNote = bOp.shift !== undefined ? ` ${B} is first shifted left by ${sh} bits, i.e. multiplied by ${1n << sh}. That turns an element index into a byte offset, because each int is ${1n << sh} bytes.` : '';
+    const extNote = bOp.k === 'reg' && bOp.ext ? ` ${B} is a 32-bit register, so it is ${bOp.ext === 'sxtw' ? 'sign' : 'zero'}-extended to 64 bits first, which lets it be added to a 64-bit address.` : '';
+    const shiftNote = extNote + (bOp.shift !== undefined ? ` ${B} is first shifted left by ${sh} bits, i.e. multiplied by ${1n << sh}. That turns an element index into a byte offset, because each int is ${1n << sh} bytes.` : '');
     const D = d?.text.toLowerCase();
     switch (kind) {
       case 'add': c.explain = `${D} = ${A} + ${Bx}.${shiftNote}`; break;
@@ -180,32 +186,39 @@ aluHandlers['mov'] = {
   },
 };
 
-/** lsl by an immediate: shift left, i.e. multiply by a power of two. */
-aluHandlers['lsl'] = {
-  check(i) {
-    const [d, n, s] = i.ops;
-    if (i.ops.length !== 3 || !isGpr(d) || !isGpr(n) || s.k !== 'imm' || (d as RegOp).cls !== (n as RegOp).cls) return '"lsl" needs two matching x/w registers and a shift amount like #2';
-    if (s.v < 0n || s.v >= ((d as RegOp).cls === 'w' ? 32n : 64n)) return `"lsl" cannot shift by ${s.v} bits`;
-    return null;
-  },
-  run(c) {
-    const [d, n, s] = c.ins.ops as [RegOp, RegOp, ImmOp];
-    const bits = d.cls === 'w' ? 32 : 64;
-    const av = readGpr(c.m, n);
-    const r = (av << s.v) & mask(bits);
-    c.role(d.tok, 'dst', 'destination');
-    c.role(n.tok, 'src1', 'value to shift');
-    c.role(s.tok, 'src2', `shift left by ${s.v}`);
-    c.title = 'Shift left';
-    c.pseudo = '{0} = {1} << {2}';
-    c.explain = `Moves every bit of ${n.text.toLowerCase()} ${s.v} places to the left and fills with zeros, which multiplies it by ${1n << s.v}. Compilers use it to turn an element index into a byte offset.`;
-    c.P({ t: 'formula', lane: 0, label: 'shift left', template: `{a} << {b} = {r}` });
-    c.P(
-      { t: 'move', from: gprLoc(n), to: { k: 'eu', lane: 0, slot: 'a' }, val: c.val(av, bits), role: 'src1' },
-      { t: 'move', from: { k: 'imm', tok: s.tok }, to: { k: 'eu', lane: 0, slot: 'b' }, val: c.val(s.v, bits, fmtImm(s.v)), role: 'src2' },
-    );
-    c.P({ t: 'produce', lane: 0, val: c.val(r, bits) });
-    writeGpr(c.m, d, r);
-    c.P({ t: 'move', from: { k: 'eu', lane: 0, slot: 'r' }, to: gprLoc(d), val: c.val(r, bits), role: 'dst' }, d.cls === 'w' && !d.zr ? { t: 'zeroUpper', n: d.n } : null);
-  },
-};
+/** lsl / lsr by an immediate: shift left (multiply) or logically right (divide, rounding down). */
+function shiftImm(left: boolean): Handler {
+  const name = left ? 'lsl' : 'lsr';
+  return {
+    check(i) {
+      const [d, n, s] = i.ops;
+      if (i.ops.length !== 3 || !isGpr(d) || !isGpr(n) || s.k !== 'imm' || (d as RegOp).cls !== (n as RegOp).cls) return `"${name}" needs two matching x/w registers and a shift amount like #2`;
+      if (s.v < 0n || s.v >= ((d as RegOp).cls === 'w' ? 32n : 64n)) return `"${name}" cannot shift by ${s.v} bits`;
+      return null;
+    },
+    run(c) {
+      const [d, n, s] = c.ins.ops as [RegOp, RegOp, ImmOp];
+      const bits = d.cls === 'w' ? 32 : 64;
+      const av = readGpr(c.m, n);
+      const r = left ? (av << s.v) & mask(bits) : av >> s.v;
+      c.role(d.tok, 'dst', 'destination');
+      c.role(n.tok, 'src1', 'value to shift');
+      c.role(s.tok, 'src2', `shift ${left ? 'left' : 'right'} by ${s.v}`);
+      c.title = left ? 'Shift left' : 'Shift right';
+      c.pseudo = `{0} = {1} ${left ? '<<' : '>>'} {2}`;
+      c.explain = left
+        ? `Moves every bit of ${n.text.toLowerCase()} ${s.v} places to the left and fills with zeros, which multiplies it by ${1n << s.v}. Compilers use it to turn an element index into a byte offset.`
+        : `Moves every bit of ${n.text.toLowerCase()} ${s.v} places to the right and fills with zeros, which divides it by ${1n << s.v} and drops the remainder. Compilers use it to count how many groups of ${1n << s.v} fit in a length.`;
+      c.P({ t: 'formula', lane: 0, label: left ? 'shift left' : 'shift right', template: `{a} ${left ? '<<' : '>>'} {b} = {r}` });
+      c.P(
+        { t: 'move', from: gprLoc(n), to: { k: 'eu', lane: 0, slot: 'a' }, val: c.val(av, bits), role: 'src1' },
+        { t: 'move', from: { k: 'imm', tok: s.tok }, to: { k: 'eu', lane: 0, slot: 'b' }, val: c.val(s.v, bits, fmtImm(s.v)), role: 'src2' },
+      );
+      c.P({ t: 'produce', lane: 0, val: c.val(r, bits) });
+      writeGpr(c.m, d, r);
+      c.P({ t: 'move', from: { k: 'eu', lane: 0, slot: 'r' }, to: gprLoc(d), val: c.val(r, bits), role: 'dst' }, d.cls === 'w' && !d.zr ? { t: 'zeroUpper', n: d.n } : null);
+    },
+  };
+}
+aluHandlers['lsl'] = shiftImm(true);
+aluHandlers['lsr'] = shiftImm(false);

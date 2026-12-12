@@ -1,4 +1,5 @@
 import sumArray from '../examples/sum-array/sum-array.s?raw';
+import sumArrayGcc from '../examples/sum-array-gcc/sum-array-gcc.s?raw';
 import copyAdd from '../examples/copy-add/copy-add.s?raw';
 import copyAddVectorizable from '../examples/copy-add-vectorizable/copy-add-vectorizable.s?raw';
 
@@ -11,6 +12,7 @@ export interface Example {
 /** Compiler output that starts at `main`. The first example is the default. */
 export const EXAMPLES: readonly Example[] = [
   { id: 'sum-array', name: 'SumArray', code: sumArray },
+  { id: 'sum-array-gcc', name: 'SumArray (GCC)', code: sumArrayGcc },
   { id: 'copy-add', name: 'CopyAdd', code: copyAdd },
   { id: 'copy-add-vectorizable', name: 'CopyAddVectorizable', code: copyAddVectorizable },
 ];

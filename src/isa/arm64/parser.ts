@@ -52,12 +52,12 @@ function parseReg(t: string, tok: number): RegOp | null {
 
 function parseImm(t: string, tok: number): ImmOp | null {
   if (/^#[0-9a-f]{16}$/i.test(t)) return { k: 'imm', v: BigInt('0x' + t.slice(1)), tok, text: t, bare16: true };
-  if (!t.startsWith('#')) return null;
+  // GNU assembler output (gcc) writes immediates without the '#'.
   const v = parseInt64(t.replace(/^#/, ''));
   return v === null ? null : { k: 'imm', v, tok, text: t };
 }
 
-const LO12 = /^:lo12:\s*(.+)$/i;
+const LO12 = /^#?:lo12:\s*(.+)$/i;
 
 function checkReloc(t: string): void {
   if (/^:(got|got_lo12|tlsdesc|tlsdesc_lo12|gottprel|gottprel_lo12|tprel_hi12|tprel_lo12|dtprel_hi12|dtprel_lo12):/i.test(t)) {
@@ -150,7 +150,16 @@ function buildOps(tokens: string[], targetTok: number): Op[] {
       prev.shiftTok = i;
       continue;
     }
-    if (/^(lsr|asr|ror|[su]xt[bhw]|uxtx)\b/i.test(t)) throw new Err(`The modifier "${t}" is not supported yet (only lsl)`);
+    const ex = t.match(/^([su]xtw)(?:\s+#?(\d+))?$/i);
+    if (ex) {
+      const prev = ops[ops.length - 1];
+      if (!prev || prev.k !== 'reg' || prev.cls !== 'w') throw new Err(`"${t}" must follow a w register`);
+      prev.ext = ex[1].toLowerCase() as 'uxtw' | 'sxtw';
+      if (ex[2] !== undefined) prev.shift = +ex[2];
+      prev.shiftTok = i;
+      continue;
+    }
+    if (/^(lsr|asr|ror|[su]xt[bh]|[su]xtx)\b/i.test(t)) throw new Err(`The modifier "${t}" is not supported yet (only lsl)`);
     const op = parseOperand(t, i);
     const prev = ops[ops.length - 1];
     if (op.k === 'imm' && prev && prev.k === 'mem' && prev.mode === 'offset' && prev.off === 0n && !prev.lo12 && !/,/.test(prev.text)) {
@@ -286,6 +295,17 @@ export function parseProgram(src: string): { program: Program; lines: ProgramLin
           if (n !== null && n >= 0n && n <= 12n) align = Math.max(align, name === 'balign' ? Number(n) : 2 ** Number(n));
           return;
         }
+        if (name === 'set' || name === 'equ') {
+          // gcc marks the start of a data block with `.set .LANCHOR0,. + 0`: a label at the current data position.
+          const [sym, val] = splitTop(mm[2]);
+          const at = val?.replace(/\s+/g, '').match(/^\.(?:\+(\d+))?$/);
+          if (sym && at) {
+            while (data.length % align) data.push(0);
+            if (labels.has(sym)) err(srcLine, col, endCol, `The label "${sym}" is defined twice`);
+            else labels.set(sym, { kind: 'data', addr: DATA_BASE + data.length + Number(at[1] ?? 0) });
+          }
+          return;
+        }
         const bytes = dataBytes(name, mm[2]);
         if (bytes) {
           while (data.length % align) data.push(0);
@@ -311,7 +331,13 @@ export function parseProgram(src: string): { program: Program; lines: ProgramLin
     try {
       const dot = r.mnem.indexOf('.');
       let base = dot < 0 ? r.mnem : r.mnem.slice(0, dot);
-      const suffix = dot < 0 ? '' : r.mnem.slice(dot + 1);
+      let suffix = dot < 0 ? '' : r.mnem.slice(dot + 1);
+      // gcc writes "ble" and "bne" where clang writes "b.le" and "b.ne".
+      const short = dot < 0 ? base.match(/^b(eq|ne|hs|cs|lo|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)$/) : null;
+      if (short) {
+        base = 'b';
+        suffix = short[1];
+      }
       let cond: string | undefined;
       let arr: string | undefined;
       if (suffix) {

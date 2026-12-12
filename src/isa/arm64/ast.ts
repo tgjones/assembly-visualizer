@@ -11,6 +11,8 @@ export interface RegOp {
   lane?: number;
   /** An `lsl #n` modifier that followed the register. */
   shift?: number;
+  /** A `uxtw`/`sxtw` modifier that followed the register: widen the 32-bit value to 64 bits first. */
+  ext?: 'uxtw' | 'sxtw';
   tok: number;
   shiftTok?: number;
   text: string;

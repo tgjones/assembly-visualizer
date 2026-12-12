@@ -8,8 +8,8 @@ Everything runs in the browser; the site is static and hosted on GitHub Pages.
 
 ## Using it
 
-1. **Code** (left): paste the assembly that Godbolt prints for a small C or C++ program. Choose the AArch64 clang
-   compiler with `-O1` to `-O3`, leave "Compile to binary object" off, and copy the output pane. Labels
+1. **Code** (left): paste the assembly that Godbolt prints for a small C or C++ program. Choose an AArch64 clang
+   or GCC compiler with `-O1` to `-O3` (GCC's plain `ble`, `cmp w3, 0` and `.set .LANCHOR0,. + 0` spellings work too), leave "Compile to binary object" off, and copy the output pane. Labels
    (`.LBB0_3:`, `SumArray(ArrayInt*):`), comments, directives and literal pools (`adrp` with `:lo12:`, `.word`) work.
    The run starts at `main`, or at the first instruction when there is no `main`; `bl` really calls a function in the
    pasted code and `ret` returns. Calls to functions that are not in the code (`printf`, `malloc`, ...) are not
