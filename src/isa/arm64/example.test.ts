@@ -13,7 +13,7 @@ describe('examples/sum-array (Godbolt output)', () => {
     expect(program.labels.get('main')).toMatchObject({ kind: 'code' });
     expect(program.entry).toBe(program.labels.get('main')!.addr);
     expect(program.labels.get('SumArray(ArrayInt*)')!.addr).toBe(0);
-    expect(program.data?.bytes.length).toBe(112);
+    expect(program.data.map((d) => d.bytes.length)).toEqual([112]);
   });
   it('runs from main to the end and returns 684', () => {
     const { program, machine } = fromSource(SUM_ARRAY);
@@ -63,7 +63,7 @@ describe('examples/sum-array-gcc (GNU assembler syntax)', () => {
     expect(arm64.parse(SUM_ARRAY_GCC).errors).toEqual([]);
     const { program } = fromSource(SUM_ARRAY_GCC);
     expect(program.entry).toBe(program.labels.get('main')!.addr);
-    expect(program.data?.bytes.length).toBe(112);
+    expect(program.data.map((d) => d.bytes.length)).toEqual([112]);
   });
   it('runs from main to the end and returns 684', () => {
     const { program, machine } = fromSource(SUM_ARRAY_GCC);

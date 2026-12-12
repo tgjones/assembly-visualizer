@@ -1,5 +1,6 @@
 import { MemoryError, RETURN_SENTINEL } from '../../core/machine';
 import { STACK } from '../../core/start';
+import { addData } from '../asm';
 import { ExecError } from '../trace';
 import type { Isa } from '../types';
 import type { Instruction, Program } from './ast';
@@ -53,10 +54,7 @@ export const x64: Isa = {
     m.X[RSP] = STACK.top - 8n;
     m.X[RBP] = STACK.callerFrame;
     m.write(m.X[RSP], 8, RETURN_SENTINEL);
-    if (!p.data) return;
-    const marks: Record<number, string> = {};
-    for (const [name, l] of p.labels) if (l.kind === 'data') marks[l.addr] = name;
-    m.addRegion({ name: 'data', base: p.data.base, bytes: p.data.bytes.slice(), readonly: true, marks });
+    addData(m, p.data, p.labels);
   },
   step: (m, program) => step(m, program as Program),
   workingSet: (p) => workingSet(p as Program),
@@ -70,6 +68,6 @@ export const x64: Isa = {
       const value = m.X[mem.base.n];
       base = { name: mem.base.text.toLowerCase(), value, offset: BigInt.asIntN(64, err.cause.addr - value) };
     }
-    return { insText: ins.text, addr: err.cause.addr, size: err.cause.size, write: err.cause.write, base };
+    return { insText: ins.text, addr: err.cause.addr, size: err.cause.size, write: err.cause.write, readonlyIn: err.cause.readonlyIn, base };
   },
 };

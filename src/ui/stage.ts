@@ -50,7 +50,7 @@ export class Stage {
   cells: Cell[] = [];
   ws = { x: [] as number[], v: [] as number[] };
   private arch!: Arch;
-  /** Read-only regions that come with the program (literal pools). */
+  /** Regions that come with the program: constants and literal pools, and global variables. */
   private data: Region[] = [];
   private rows = new Map<string, HTMLElement>();
   private tags = new Map<string, HTMLElement>();
@@ -191,7 +191,7 @@ export class Stage {
   /** A region that comes with the program: words, named by the labels the compiler gave them. */
   private dataEl(r: Region): HTMLElement {
     const el = div('region');
-    el.innerHTML = `<div class="rgh"><b>${esc(r.name)}</b> <span class="mono">at ${hex(r.base)} · ${r.bytes.length} bytes</span><span>${r.readonly ? 'literal pool, read-only' : ''}</span></div>`;
+    el.innerHTML = `<div class="rgh"><b>${esc(r.name)}</b> <span class="mono">at ${hex(r.base)} · ${r.bytes.length} bytes</span><span>${r.readonly ? 'constants and literal pools, read-only' : 'global variables, writable'}</span></div>`;
     const items: { off: number; size: number; make: () => HTMLElement }[] = [];
     for (let o = 0; o + 4 <= r.bytes.length; o += 4) {
       items.push({ off: o, size: 4, make: () => this.cell(r.base + BigInt(o), 4, 'int', true, r.marks?.[Number(r.base) + o] ?? '', '') });

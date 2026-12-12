@@ -28,12 +28,12 @@ export interface Isa extends Arch {
   id: string;
   name: string;
   parse(src: string): { lines: ProgramLine[]; errors: ParseError[]; program: unknown };
-  /** Puts the machine where the program starts: sets `pc` and the registers a caller would, and adds the program's own data (literal pools) as memory. */
+  /** Puts the machine where the program starts: sets `pc` and the registers a caller would, and adds the program's own data (constants and global variables) as memory. */
   prepare(m: Machine, program: unknown): void;
   /** Runs the instruction at `m.pc` on `m` (mutating it) and returns its trace. */
   step(m: Machine, program: unknown): Trace;
   /** Registers named in the program, for the stage's working set. */
   workingSet(program: unknown): { x: number[]; v: number[] };
   /** Describes a failed memory access from the error `step` threw, or null when it is not one. */
-  describeFault(err: unknown, m: Machine): { insText: string; addr: bigint; size: number; write: boolean; base?: { name: string; value: bigint; offset: bigint } } | null;
+  describeFault(err: unknown, m: Machine): { insText: string; addr: bigint; size: number; write: boolean; readonlyIn?: string; base?: { name: string; value: bigint; offset: bigint } } | null;
 }

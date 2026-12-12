@@ -1,5 +1,5 @@
 // A stage and choreographer on a minimal page, for the UI tests (jsdom).
-import { newMachine } from '../core/start';
+import { dataRegions, newMachine } from '../core/start';
 import type { Isa } from '../isa/types';
 import { Choreographer } from './choreo';
 import { Stage } from './stage';
@@ -17,7 +17,7 @@ export function makeStage(isa: Isa, asm: string) {
   const { program } = isa.parse(asm);
   const m = newMachine();
   isa.prepare(m, program);
-  stage.build(isa, isa.workingSet(program), m.regions.filter((r) => r.readonly));
+  stage.build(isa, isa.workingSet(program), dataRegions(m));
   stage.clearEU();
   stage.reconcile(m);
   const unresolved: string[] = [];

@@ -1,4 +1,4 @@
-import type { LabelInfo } from '../asm';
+import type { DataBlock, LabelInfo } from '../asm';
 
 export type RegClass = 'x' | 'w' | 'q' | 'd' | 's' | 'h' | 'b' | 'v';
 export type ShiftKind = 'lsl' | 'lsr' | 'asr' | 'ror';
@@ -81,5 +81,5 @@ export interface Program {
   entry: number;
   labels: Map<string, LabelInfo>;
   /** Data placed by directives (`.word`, `.string` ...), as a read-only region; null when there is none. */
-  data: { base: bigint; bytes: Uint8Array } | null;
+  data: DataBlock[];
 }

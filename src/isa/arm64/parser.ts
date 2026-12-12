@@ -1,5 +1,5 @@
 import type { ParseError, ProgramLine } from '../../core/types';
-import { Err, parseInt64, scanSource, splitTop } from '../asm';
+import { Err, parseInt64, scanSource, splitTop, type LabelInfo } from '../asm';
 import type { Extend, ImmOp, Instruction, MemOp, Op, Program, RegOp, ShiftKind } from './ast';
 import { check } from './semantics';
 
@@ -85,6 +85,14 @@ function parseOperand(t: string, tok: number): Op {
   const i = parseImm(t, tok);
   if (i) return i;
   throw new Err(`Cannot understand operand "${t}"`);
+}
+
+/** The label that `name` or `name+12` refers to, with the offset added to its address. */
+function findLabel(labels: Map<string, LabelInfo>, name: string): LabelInfo | undefined {
+  const exact = labels.get(name); // a demangled C++ name may itself hold "+"
+  const sum = exact ? null : name.match(/^(.*?)\s*([+-])\s*(\d+)$/);
+  const base = sum ? labels.get(sum[1]) : exact;
+  return sum && base ? { kind: base.kind, addr: base.addr + Number(sum[2] + sum[3]) } : base;
 }
 
 /** How many register operands come before the label for instructions that name one (the label is taken whole). */
@@ -188,7 +196,7 @@ export function parseProgram(src: string): { program: Program; lines: ProgramLin
       const ops = buildOps(opTokens, lead === undefined ? -1 : lead);
       for (const o of ops) {
         if (o.k === 'target') {
-          const l = labels.get(o.name);
+          const l = findLabel(labels, o.name);
           if (!l && base !== 'bl') throw new Err(`Unknown label "${o.name}"`);
           if (l && l.kind === 'data' && base !== 'adr' && base !== 'adrp') throw new Err(`"${o.name}" labels data, not code`);
           if (l && l.kind === 'code' && l.addr >= raws.length * 4 && base !== 'bl') throw new Err(`"${o.name}" is at the end of the code, where there is no instruction`);
@@ -196,7 +204,7 @@ export function parseProgram(src: string): { program: Program; lines: ProgramLin
         }
         const rel = o.k === 'mem' || o.k === 'imm' ? o.lo12 : undefined;
         if (rel !== undefined) {
-          const l = labels.get(rel);
+          const l = findLabel(labels, rel);
           if (!l) throw new Err(`Unknown label "${rel}"`);
           const low = BigInt(l.addr & 0xfff);
           if (o.k === 'mem') o.off = low;

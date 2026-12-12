@@ -4,7 +4,7 @@ import type { ParseError, Trace } from '../core/types';
 import { DEFAULT_CODE, EXAMPLES } from '../defaults';
 import { detectIsa } from '../isa/detect';
 import type { Isa } from '../isa/types';
-import { explainFault, labelPointer, newMachine } from '../core/start';
+import { dataRegions, explainFault, labelPointer, newMachine } from '../core/start';
 import { Choreographer } from './choreo';
 import { CodeEditor } from './editor';
 import { decodeShare, encodeShare } from './share';
@@ -175,7 +175,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     machine = newMachine();
     isa.prepare(machine, program);
     history = new History(machine);
-    stage.build(isa, isa.workingSet(program), machine.regions.filter((r) => r.readonly));
+    stage.build(isa, isa.workingSet(program), dataRegions(machine));
     stage.clearEU();
     stage.reconcile(machine);
     computeNext();

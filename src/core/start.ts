@@ -11,6 +11,9 @@ export function newMachine(): Machine {
   return m;
 }
 
+/** The regions that hold the program's own data: every region but the stack. */
+export const dataRegions = (m: Machine): Machine['regions'] => m.regions.filter((r) => r.name !== 'stack');
+
 /** Names what a pointer points at when it is the return address or on the stack, else null. */
 export function labelPointer(v: bigint, spName = 'sp'): string | null {
   if (v === RETURN_SENTINEL) return 'return address (in caller)';
@@ -27,12 +30,13 @@ export interface MemFault {
   addr: bigint;
   size: number;
   write: boolean;
+  readonlyIn?: string;
   base?: { name: string; value: bigint; offset: bigint };
 }
 
-/** Phrases an access outside every region of memory. */
+/** Phrases an access that failed. */
 export function explainFault(f: MemFault): string {
   const via = f.base ? `${f.base.name} ${f.base.offset < 0n ? '−' : '+'} ${hex(f.base.offset < 0n ? -f.base.offset : f.base.offset)}` : hex(f.addr);
-  const s = `\`${f.insText}\` tried to ${f.write ? 'write' : 'read'} ${f.size} bytes at ${via} (${hex(f.addr)}), which is not inside any memory the program has.`;
+  const s = `\`${f.insText}\` tried to ${f.write ? 'write' : 'read'} ${f.size} bytes at ${via} (${hex(f.addr)}), which ${f.readonlyIn ? `is in "${f.readonlyIn}", which is read-only` : 'is not inside any memory the program has'}.`;
   return f.base && f.base.value === 0n ? `${s} The base register is 0 (a null pointer).` : s;
 }

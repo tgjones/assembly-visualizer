@@ -7,6 +7,7 @@ import { step } from './semantics';
 import { ExecError } from './common';
 import { MemoryError, RETURN_SENTINEL } from '../../core/machine';
 import { STACK } from '../../core/start';
+import { addData } from '../asm';
 
 export { parseProgram } from './parser';
 export { step } from './semantics';
@@ -59,10 +60,7 @@ export const arm64: Isa = {
     m.sp = STACK.top;
     m.X[29] = STACK.callerFrame;
     m.X[30] = RETURN_SENTINEL;
-    if (!p.data) return;
-    const marks: Record<number, string> = {};
-    for (const [name, l] of p.labels) if (l.kind === 'data') marks[l.addr] = name;
-    m.addRegion({ name: 'data', base: p.data.base, bytes: p.data.bytes.slice(), readonly: true, marks });
+    addData(m, p.data, p.labels);
   },
   step: (m: Machine, program: unknown) => step(m, program as Program),
   workingSet: (p) => workingSet(p as Program),
@@ -72,6 +70,6 @@ export const arm64: Isa = {
     const ins = err.ins as Instruction;
     const mem = ins.ops.find((o) => o.k === 'mem');
     const base = mem && mem.k === 'mem' ? { name: mem.base.text.toLowerCase(), value: mem.base.sp ? m.sp : m.X[mem.base.n], offset: mem.mode === 'post' ? 0n : mem.off } : undefined;
-    return { insText: ins.text, addr: err.cause.addr, size: err.cause.size, write: err.cause.write, base };
+    return { insText: ins.text, addr: err.cause.addr, size: err.cause.size, write: err.cause.write, readonlyIn: err.cause.readonlyIn, base };
   },
 };

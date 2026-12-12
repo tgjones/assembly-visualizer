@@ -20,6 +20,8 @@ export class MemoryError extends Error {
     public size: number,
     public write: boolean,
     message: string,
+    /** The region the access is in, when it failed because that region is read-only. */
+    public readonlyIn?: string,
   ) {
     super(message);
   }
@@ -97,7 +99,7 @@ export class Machine {
 
   write(addr: bigint, size: number, v: bigint): void {
     let r = this.regionAt(addr, size, true);
-    if (r.readonly) throw new MemoryError(addr, size, true, `write of ${size} bytes at 0x${addr.toString(16)} is inside "${r.name}", which is read-only`);
+    if (r.readonly) throw new MemoryError(addr, size, true, `write of ${size} bytes at 0x${addr.toString(16)} is inside "${r.name}", which is read-only`, r.name);
     if (!this.owned.has(r)) {
       const copy: Region = { ...r, bytes: r.bytes.slice() };
       this.regions[this.regions.indexOf(r)] = copy;

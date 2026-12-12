@@ -1,10 +1,11 @@
 /** Assembly text common to the ISAs: labels, comments and data directives, as GNU-style assemblers write them. */
+import type { Machine } from '../core/machine';
 import type { ParseError } from '../core/types';
 
 /** A parse error in one line; the caller adds where it is. */
 export class Err extends Error {}
 
-/** Address of the data region. Code addresses are synthetic (4 bytes per instruction, from 0) and far below it. */
+/** Address of the first data region. Code addresses are synthetic (4 bytes per instruction, from 0) and far below it. */
 export const DATA_BASE = 0x10000;
 
 export interface LabelInfo {
@@ -118,6 +119,37 @@ function dataBytes(name: string, args: string, fixups: Fixup[]): number[] | null
   return out;
 }
 
+// ---- sections ------------------------------------------------------------------------------------------------
+
+/** A block of data the program brings with it: everything it may only read, or everything it may write. */
+export interface DataBlock {
+  name: 'rodata' | 'data';
+  base: bigint;
+  bytes: Uint8Array;
+  readonly: boolean;
+}
+
+/**
+ * Whether the data of a section can only be read. The flags of `.section name,"flags"` say so (`w` is writable);
+ * without them the name does. `.data.rel.ro` is flagged writable for the loader, which protects it before `main`.
+ */
+function sectionReadonly(name: string, flags: string | undefined): boolean {
+  if (/^\.data\.rel\.ro\b/.test(name)) return true;
+  if (flags !== undefined) return !flags.includes('w');
+  return !/^\.[st]?(data|bss)\b/.test(name);
+}
+
+/** Adds the program's data to the machine's memory, with the labels that name addresses in it. */
+export function addData(m: Machine, blocks: DataBlock[], labels: Map<string, LabelInfo>): void {
+  for (const b of blocks) {
+    const marks: Record<number, string> = {};
+    for (const [name, l] of labels) {
+      if (l.kind === 'data' && l.addr >= Number(b.base) && l.addr < Number(b.base) + b.bytes.length) marks[l.addr] = name;
+    }
+    m.addRegion({ ...b, bytes: b.bytes.slice(), marks });
+  }
+}
+
 // ---- source --------------------------------------------------------------------------------------------------
 
 /** One instruction line, before its ISA reads the operands. */
@@ -134,8 +166,8 @@ export interface Raw {
 export interface Source {
   raws: Raw[];
   labels: Map<string, LabelInfo>;
-  /** Data placed by directives (`.word`, `.string` ...), as a read-only region; null when there is none. */
-  data: { base: bigint; bytes: Uint8Array } | null;
+  /** Data placed by directives (`.word`, `.string` ...): the read-only block first, then the writable one. */
+  data: DataBlock[];
   errors: ParseError[];
   error(line: number, col: number, endCol: number, message: string): void;
 }
@@ -146,17 +178,31 @@ export function scanSource(src: string, comments: string[]): Source {
   const err = (line: number, col: number, endCol: number, message: string): void => void errors.push({ line, col, endCol: Math.max(endCol, col + 1), message });
   const raws: Raw[] = [];
   const labels = new Map<string, LabelInfo>();
-  const data: number[] = [];
-  const fixups: (Fixup & { line: number; col: number; endCol: number })[] = [];
+  // Each kind of data is collected on its own; labels hold an offset into it until both sizes are known.
+  const ro: number[] = [];
+  const rw: number[] = [];
+  const rwLabels: LabelInfo[] = [];
+  // Without a section directive (Godbolt's "Directives" filter removes them) data may be written.
+  let data = rw;
+  const fixups: (Fixup & { into: number[]; line: number; col: number; endCol: number })[] = [];
   let pending: { name: string; line: number }[] = [];
   let align = 1;
 
-  const bind = (kind: LabelInfo['kind'], addr: number): void => {
-    for (const l of pending) {
-      if (labels.has(l.name)) err(l.line, 0, 1000, `The label "${l.name}" is defined twice`);
-      else labels.set(l.name, { kind, addr });
+  const define = (name: string, line: number, kind: LabelInfo['kind'], addr: number): void => {
+    if (labels.has(name)) {
+      err(line, 0, 1000, `The label "${name}" is defined twice`);
+      return;
     }
+    const label = { kind, addr };
+    labels.set(name, label);
+    if (kind === 'data' && data === rw) rwLabels.push(label);
+  };
+  const bind = (kind: LabelInfo['kind'], addr: number): void => {
+    for (const l of pending) define(l.name, l.line, kind, addr);
     pending = [];
+  };
+  const pad = (to: number): void => {
+    while (data.length % to) data.push(0);
   };
 
   src.split(/\r?\n/).forEach((line, srcLine) => {
@@ -194,6 +240,24 @@ export function scanSource(src: string, comments: string[]): Source {
     if (word.startsWith('.')) {
       const name = word.slice(1);
       try {
+        if (name === 'text' || name === 'data' || name === 'bss' || name === 'section') {
+          const [section, flags] = name === 'section' ? splitTop(mm[2]) : [`.${name}`];
+          data = sectionReadonly((section ?? '').replace(/"/g, ''), flags?.replace(/"/g, '')) ? ro : rw;
+          return;
+        }
+        if (name === 'comm' || name === 'lcomm') {
+          // Zeroed globals, as compilers reserve `static` ones: `.comm name,size,alignment`.
+          const [sym, size, to] = splitTop(mm[2]);
+          const n = parseInt64(size ?? '');
+          if (!sym || n === null || n < 0n || n > 65536n) throw new Err(`".${name}" needs a name and a size between 0 and 65536`);
+          const current = data;
+          data = rw;
+          pad(Math.min(4096, Math.max(1, Number(parseInt64(to ?? '') ?? 1n))));
+          define(sym, srcLine, 'data', data.length);
+          for (let i = 0n; i < n; i++) data.push(0);
+          data = current;
+          return;
+        }
         if (name === 'p2align' || name === 'align' || name === 'balign') {
           const n = parseInt64(splitTop(mm[2])[0] ?? '');
           if (n !== null && n >= 0n && n <= 12n) align = Math.max(align, name === 'balign' ? Number(n) : 2 ** Number(n));
@@ -204,26 +268,25 @@ export function scanSource(src: string, comments: string[]): Source {
           const [sym, val] = splitTop(mm[2]);
           const at = val?.replace(/\s+/g, '').match(/^\.(?:\+(\d+))?$/);
           if (sym && at) {
-            while (data.length % align) data.push(0);
-            if (labels.has(sym)) err(srcLine, col, endCol, `The label "${sym}" is defined twice`);
-            else labels.set(sym, { kind: 'data', addr: DATA_BASE + data.length + Number(at[1] ?? 0) });
+            pad(align);
+            define(sym, srcLine, 'data', data.length + Number(at[1] ?? 0));
           }
           return;
         }
         const here: Fixup[] = [];
         const bytes = dataBytes(name, mm[2], here);
         if (bytes) {
-          while (data.length % align) data.push(0);
+          pad(align);
           align = 1;
-          bind('data', DATA_BASE + data.length);
-          for (const f of here) fixups.push({ ...f, off: data.length + f.off, line: srcLine, col, endCol });
+          bind('data', data.length);
+          for (const f of here) fixups.push({ ...f, into: data, off: data.length + f.off, line: srcLine, col, endCol });
           data.push(...bytes);
         }
       } catch (e) {
         if (e instanceof Err) err(srcLine, col, endCol, e.message);
         else throw e;
       }
-      return; // other directives (.text, .globl, .type, .size, .cfi_* …) say nothing the simulation needs
+      return; // other directives (.globl, .type, .size, .cfi_* …) say nothing the simulation needs
     }
     align = 1;
     const pc = raws.length * 4;
@@ -232,6 +295,11 @@ export function scanSource(src: string, comments: string[]): Source {
   });
   bind('code', raws.length * 4);
 
+  // The writable data starts on a page of its own, after the read-only data.
+  const rwBase = DATA_BASE + Math.ceil(ro.length / 0x1000) * 0x1000;
+  for (const l of labels.values()) if (l.kind === 'data') l.addr += DATA_BASE;
+  for (const l of rwLabels) l.addr += rwBase - DATA_BASE;
+
   for (const f of fixups) {
     const at = (name: string): number => {
       const l = labels.get(name);
@@ -239,9 +307,14 @@ export function scanSource(src: string, comments: string[]): Source {
       return l?.addr ?? 0;
     };
     let v = BigInt.asUintN(64, BigInt(at(f.plus) - (f.minus ? at(f.minus) : 0)) >> BigInt(f.shift));
-    for (let i = 0; i < f.size; i++, v >>= 8n) data[f.off + i] = Number(v & 0xffn);
+    for (let i = 0; i < f.size; i++, v >>= 8n) f.into[f.off + i] = Number(v & 0xffn);
   }
-  const bytes = data.length ? new Uint8Array(Math.ceil(data.length / 16) * 16) : null;
-  bytes?.set(data);
-  return { raws, labels, data: bytes ? { base: BigInt(DATA_BASE), bytes } : null, errors, error: err };
+  const blocks: DataBlock[] = [];
+  for (const [name, from, base] of [['rodata', ro, DATA_BASE], ['data', rw, rwBase]] as const) {
+    if (!from.length) continue;
+    const bytes = new Uint8Array(Math.ceil(from.length / 16) * 16);
+    bytes.set(from);
+    blocks.push({ name, base: BigInt(base), bytes, readonly: name === 'rodata' });
+  }
+  return { raws, labels, data: blocks, errors, error: err };
 }

@@ -1,4 +1,4 @@
-import type { LabelInfo } from '../asm';
+import type { DataBlock, LabelInfo } from '../asm';
 
 /** rax..r15 are numbered as the instruction encoding numbers them, so rsp is 4. */
 export interface RegOp {
@@ -55,5 +55,5 @@ export interface Program {
   byPc: Map<number, number>;
   entry: number;
   labels: Map<string, LabelInfo>;
-  data: { base: bigint; bytes: Uint8Array } | null;
+  data: DataBlock[];
 }

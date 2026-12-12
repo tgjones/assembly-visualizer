@@ -89,13 +89,13 @@ describe('data directives', () => {
     ldr x0, [x8, :lo12:pool]
     ret
   `;
-  it('lays data out in one read-only region with real label addresses', () => {
+  it('lays data out in one region with real label addresses', () => {
     const { program } = load(src);
-    expect(program.data!.base).toBe(0x10000n);
+    expect(program.data[0].base).toBe(0x10000n);
     expect(program.labels.get('pool')).toEqual({ kind: 'data', addr: 0x10000 });
     expect(program.labels.get('msg')).toEqual({ kind: 'data', addr: 0x10000 + 4 + 4 + 8 + 2 + 2 });
     expect(program.labels.get('flt')!.addr % 8).toBe(0);
-    const b = program.data!.bytes;
+    const b = program.data[0].bytes;
     expect([...b.slice(0, 8)]).toEqual([1, 0, 0, 0, 255, 255, 255, 255]);
     expect([...b.slice(20, 24)]).toEqual([0x68, 0x69, 10, 0]);
     expect(b.length % 16).toBe(0);
@@ -111,7 +111,7 @@ describe('data directives', () => {
     expect(m.X[0]).toBe(0xffffffff00000001n);
   });
   it('data is read-only', () => {
-    const { program, machine: m } = fromSource('.word 1\nd:\n .word 2\nmain:\n adrp x8, d\n str x0, [x8]');
+    const { program, machine: m } = fromSource('.section .rodata\n.word 1\nd:\n .word 2\nmain:\n adrp x8, d\n str x0, [x8]');
     arm64.step(m, program);
     expect(() => arm64.step(m, program)).toThrow(/read-only/);
   });
