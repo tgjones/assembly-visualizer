@@ -181,14 +181,17 @@ section { min-height: 0; min-width: 0; display: flex; flex-direction: column; bo
 .mrow { display: grid; grid-template-columns: 3.2rem 1fr; align-items: center; margin-top: 0.75rem; }
 .ma { font: 0.68rem var(--mono); color: var(--dim); }
 .cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
-.cell { position: relative; border: 1px solid var(--line); border-radius: 5px; padding: 0.1rem 0.25rem; background: var(--panel2); display: flex; overflow: hidden; justify-content: space-between; align-items: center; font: 600 0.9rem var(--mono); min-height: 1.6rem; gap: 0.2rem; }
+.cell { position: relative; border: 1px solid var(--line); border-radius: 5px; padding: 0.1rem 0.25rem; background: var(--panel2); display: flex; justify-content: flex-end; align-items: center; font: 600 0.9rem var(--mono); min-height: 1.6rem; gap: 0.2rem; }
 .cell.s8 { grid-column: span 2; }
 .cell.s16 { grid-column: span 4; }
-.cell .ci { color: var(--dim); font-size: 0.65rem; font-weight: 400; }
+/* A cell's label is a muted form of the register tags: on the top border, at the right, leaving the cell to the value. */
+.cell .ci { position: absolute; right: 2px; top: -0.5rem; max-width: calc(100% - 4px); box-sizing: border-box; z-index: 2; overflow: hidden; text-overflow: ellipsis; direction: rtl; font: 700 0.65rem/0.8rem var(--mono); color: color-mix(in srgb, var(--text) 20%, var(--muted)); background: color-mix(in srgb, var(--line), var(--panel2)); border: 1px solid color-mix(in srgb, var(--dim), var(--line)); border-radius: 4px; padding: 0 0.25rem; white-space: nowrap; }
+.cell .ci:empty { display: none; }
 .cell .cv { display: flex; min-width: 0.5rem; min-height: 1.1rem; }
 .cell.opaque { opacity: 0.45; }
-.cell .val { font-size: 0.8rem; padding: 0; }
-.cell.pad { opacity: 0.2; }
+.cell .val { font-size: 0.8rem; padding: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cell.pad { opacity: 0.2; justify-content: flex-start; }
+.cell.pad .ci { position: static; border: 0; background: none; }
 .accbox { position: absolute; pointer-events: none; border: 2px dashed var(--addr); border-radius: 7px; z-index: 1; }
 .accbox.w { border-color: var(--dst); }
 #tags { position: absolute; inset: 0; pointer-events: none; }

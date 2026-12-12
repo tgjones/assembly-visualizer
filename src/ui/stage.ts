@@ -62,7 +62,17 @@ export class Stage {
 
   constructor(
     public els: { sregs: HTMLElement; vregs: HTMLElement; memin: HTMLElement; tags: HTMLElement; eulanes: HTMLElement; eulabel: HTMLElement; minimap: HTMLElement; mem: HTMLElement },
-  ) {}
+  ) {
+    // Hovering a cell shows its label, which may be cut or under a register tag, and a value too long for the cell.
+    // Asked on hover, because the text and the width of a cell both change while the program runs.
+    els.memin.addEventListener('mouseover', (e) => {
+      const cell = (e.target as Element).closest<HTMLElement>('.cell');
+      const val = cell?.querySelector<HTMLElement>('.cv > .val');
+      if (!cell || !val) return;
+      const label = cell.querySelector('.ci')!.textContent;
+      cell.title = [label, val.scrollWidth > val.clientWidth ? val.textContent : ''].filter(Boolean).join('\n');
+    });
+  }
 
   build(arch: Arch, ws: { x: number[]; v: number[] }, data: Region[] = []): void {
     this.arch = arch;
@@ -163,7 +173,8 @@ export class Stage {
 
   private cell(addr: bigint, size: number, kind: Cell['kind'], signed: boolean, label: string, cls: string): HTMLElement {
     const el = div(`cell ${cls} ${size >= 16 ? 's16' : size >= 8 ? 's8' : ''}`);
-    el.innerHTML = `<span class="ci">${esc(label)}</span><span class="cv host"></span>`;
+    // The <bdi> keeps a label readable left to right while the style cuts a long one at its start.
+    el.innerHTML = `<span class="ci">${label && `<bdi>${esc(label)}</bdi>`}</span><span class="cv host"></span>`;
     const host = el.querySelector<HTMLElement>('.cv')!;
     this.cells.push({ addr, size, kind, signed, el, host });
     this.hosts.set(`m:${addr.toString(16)}`, host);
