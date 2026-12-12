@@ -134,6 +134,15 @@ section { min-height: 0; min-width: 0; display: flex; flex-direction: column; bo
 .vh .arr { font: 0.7rem var(--mono); color: var(--dim); }
 .vh .badges { position: absolute; right: 0.3rem; top: 0.1rem; }
 .lanes { display: flex; }
+/* 8 halfwords in a row, or 16 bytes in two rows. */
+.lanes.n8, .lanes.n16 { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.lanes.n8 .lane, .lanes.n16 .lane { font-size: 0.75rem; overflow: hidden; padding-top: 1rem; }
+.lanes.n16 .lane:nth-child(n+9) { border-top: 1px solid var(--lane-bd); }
+.lanes.n16 .lane:nth-child(9) { border-left: none; }
+.lanes.n8 .lane .val, .lanes.n16 .lane .val { padding-left: 1px; padding-right: 1px; }
+/* The role badge sits on the last lane: small enough here to stay above its value. */
+.vreg:has(.lanes.n8, .lanes.n16) .vh .badges { top: 0; }
+.vreg:has(.lanes.n8, .lanes.n16) .badge { font-size: 0.55rem; line-height: 0.7rem; }
 .lane { flex: 1; min-width: 0; position: relative; border-left: 1px solid var(--lane-bd); display: flex; align-items: center; justify-content: center; font: 600 0.95rem var(--mono); min-height: 2.1rem; padding-top: 0.5rem; }
 .lane:first-child { border-left: none; }
 .lane .li { position: absolute; left: 4px; top: 1px; font: 0.6rem var(--mono); color: var(--dim); }

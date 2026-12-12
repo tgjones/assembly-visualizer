@@ -1,5 +1,6 @@
 import type { Machine } from '../core/machine';
 import type { Effect, Trace } from '../core/types';
+import { laneShape } from '../core/lanes';
 import { fmtVal } from './format';
 import { mkVal, setHostText, type Stage } from './stage';
 
@@ -152,9 +153,9 @@ export class Choreographer {
       case 'branch':
         return;
       case 'zero': {
-        const { n, bits } = stage.arr[e.v] === '2d' ? { n: 2, bits: 64 } : { n: 4, bits: 32 };
+        const { n, bits } = laneShape(stage.arr[e.v]);
         for (let i = 0; i < n; i++) {
-          if ((i * bits) / 32 >= e.fromLane) {
+          if ((i * bits) / 8 >= e.fromByte) {
             stage.setLaneBytes(e.v, i, bits, 0n);
             const h = stage.hosts.get(`l:${e.v}:${i}`);
             if (h) {
@@ -185,7 +186,9 @@ export class Choreographer {
     const src = stage.hostFor(e.from, this.hooks.imm);
     const clone = mkVal(fmtVal(e.val), e.role);
     const isSlot = e.to.k === 'eu';
-    const sticky = e.to.k === 'flags' || e.to.k === 'pc';
+    // A chip that is not kept where it lands. Memory outside the panel's window has no cell, only the panel itself.
+    const unseen = e.to.k === 'mem' && !stage.cellFor(e.to.addr);
+    const sticky = e.to.k === 'flags' || e.to.k === 'pc' || unseen;
 
     const land = (): void => {
       clone.classList.remove('flying');
@@ -195,7 +198,7 @@ export class Choreographer {
         if (e.to.k === 'pc') setHostText(dst, fmtVal({ ...e.val, kind: 'ptr' }));
         if (e.to.k === 'flags') {
           const bit = (i: number): number => Number((e.val.raw >> BigInt(i)) & 1n);
-          stage.setFlags({ n: bit(3), z: bit(2), c: bit(1), v: bit(0) });
+          stage.setFlags({ n: bit(3), z: bit(2), c: bit(1), v: bit(0), p: bit(4) });
         }
         return;
       }
@@ -214,8 +217,8 @@ export class Choreographer {
     }
     dst.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     const from = (src?.querySelector(':scope > .val') ?? src ?? dst).getBoundingClientRect();
-    // The flags chip is not kept: it lands on the middle of the four flags. A probe among them would be a fifth one, at the right end.
-    const to = isSlot || e.to.k === 'flags' ? dst.getBoundingClientRect() : landingRect(dst, clone);
+    // A chip that is not kept lands on the middle of its host. A probe among the flags would be one flag too many, at the right end.
+    const to = isSlot || sticky ? dst.getBoundingClientRect() : landingRect(dst, clone);
     clone.classList.add('flying');
     this.overlay.appendChild(clone);
     if (src) src.querySelector(':scope > .val')?.classList.add('hit');

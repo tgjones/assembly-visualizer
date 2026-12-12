@@ -1,5 +1,6 @@
 import type { Machine } from '../core/machine';
 import type { Operand, Trace } from '../core/types';
+import { laneShape, laneText } from '../core/lanes';
 import { regTexts } from './format';
 import { ROLE_COLOR, ROLE_NAME } from './stage';
 
@@ -23,10 +24,10 @@ export interface StripView {
 function regText(m: Machine, op: Operand, label: StripView['label']): string {
   if (!op.reg) return '';
   if (op.reg.kind === 'v') {
-    const lanes = m.arr[op.reg.n] === '2d' ? 2 : 4;
-    const bits = lanes === 2 ? 64 : 32;
-    const parts = Array.from({ length: lanes }, (_, i) => BigInt.asIntN(bits, m.getLane(op.reg!.n, i, bits)).toString());
-    return `[${parts.join(', ')}]`;
+    const { n } = op.reg;
+    const lanes = laneShape(m.arr[n]).n;
+    const parts = Array.from({ length: Math.min(lanes, 4) }, (_, i) => laneText(m.V[n], m.arr[n], i));
+    return `[${parts.join(', ')}${lanes > 4 ? ', …' : ''}]`;
   }
   const raw = op.reg.n === 31 ? m.sp : m.X[op.reg.n];
   if (op.reg.bits && op.reg.bits < 64) return BigInt.asIntN(op.reg.bits, raw).toString();

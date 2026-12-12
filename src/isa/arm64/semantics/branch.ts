@@ -1,7 +1,7 @@
 import { RETURN_SENTINEL } from '../../../core/machine';
 import type { Flags, Val } from '../../../core/types';
-import type { RegOp, TargetOp } from '../ast';
-import { flagQuestion } from '../../trace';
+import type { ImmOp, RegOp, TargetOp } from '../ast';
+import { flagQuestion, hex } from '../../trace';
 import { Ctx, type Handler, gprLoc, isGpr, readGpr } from '../common';
 
 export const CT: Record<string, { n: string; rule: string; sym: string; test: (f: Flags) => boolean }> = {
@@ -83,6 +83,10 @@ export const branchHandlers: Record<string, Handler> = {
       c.nextPc = t.pc;
     },
   },
+  tbz: tb(true),
+  tbnz: tb(false),
+  br: indirect(false),
+  blr: indirect(true),
   ret: {
     check: (i) => (i.ops.length === 0 || (i.ops.length === 1 && isGpr(i.ops[0]) && (i.ops[0] as RegOp).n === 30) ? null : '"ret" only supports the default x30'),
     run(c) {
@@ -122,6 +126,57 @@ function cb(zero: boolean): Handler {
       c.P({ t: 'produce', lane: 0, val: { raw: taken ? 1n : 0n, bits: 1, kind: 'text', text: taken ? 'yes: jump' : 'no: fall through' } });
       c.P({ t: 'branch', taken, from: c.ins.pc, to: taken ? t.pc! : c.ins.pc + 4 });
       if (taken) c.nextPc = t.pc!;
+    },
+  };
+}
+
+/** `tbz` / `tbnz`: jump on one bit of a register. */
+function tb(zero: boolean): Handler {
+  return {
+    check: (i) => (i.ops.length === 3 && isGpr(i.ops[0]) && i.ops[1].k === 'imm' && i.ops[1].v >= 0n && i.ops[1].v < 64n && i.ops[2].k === 'target' ? null : `"${i.mnem}" needs a register, a bit number and a label`),
+    run(c) {
+      const [r, k] = c.ins.ops as [RegOp, ImmOp];
+      const t = tgtOf(c);
+      const v = readGpr(c.m, r);
+      const bit = (v >> k.v) & 1n;
+      const taken = (bit === 0n) === zero;
+      c.role(r.tok, 'src1', 'value tested');
+      c.role(k.tok, 'src2', 'bit number');
+      c.role(t.tok, 'tgt', 'jump target');
+      c.title = `Branch if a bit is ${zero ? '0' : '1'}`;
+      c.pseudo = `if (bit {1} of {0} == ${zero ? 0 : 1}) goto {2}`;
+      c.explain = `Looks at bit ${k.v} of ${r.text.toLowerCase()}, which is ${bit}. It jumps to ${t.name} if the bit is ${zero ? 0 : 1}; otherwise it carries on. It does not touch the flags.`;
+      c.P({ t: 'formula', lane: 0, label: 'test a bit', template: `bit ${k.v} of {a} ${zero ? '==' : '!='} 0 ?  {r}` });
+      c.P({ t: 'move', from: gprLoc(r), to: { k: 'eu', lane: 0, slot: 'a' }, val: c.val(v, r.cls === 'w' ? 32 : 64), role: 'src1' });
+      c.P({ t: 'produce', lane: 0, val: { raw: taken ? 1n : 0n, bits: 1, kind: 'text', text: taken ? 'yes: jump' : 'no: fall through' } });
+      c.P({ t: 'branch', taken, from: c.ins.pc, to: taken ? t.pc! : c.ins.pc + 4 });
+      if (taken) c.nextPc = t.pc!;
+    },
+  };
+}
+
+/** `br` and `blr`: jump to, or call, the address held in a register. */
+function indirect(link: boolean): Handler {
+  const name = link ? 'blr' : 'br';
+  return {
+    check: (i) => (i.ops.length === 1 && isGpr(i.ops[0]) && i.ops[0].cls === 'x' ? null : `"${name}" needs an x register`),
+    run(c) {
+      const r = c.ins.ops[0] as RegOp;
+      const to = Number(readGpr(c.m, r));
+      const reg = r.text.toLowerCase();
+      c.role(r.tok, 'tgt', 'address to go to');
+      c.title = link ? 'Call the function in a register' : 'Jump to the address in a register';
+      c.pseudo = link ? 'x30 = pc + 4;  goto {0}' : 'goto {0}';
+      c.explain = link
+        ? `Calls the function whose address is in ${reg} (${hex(BigInt(to))}), such as one passed as a function pointer. The return address goes into x30.`
+        : `Continues execution at the address held in ${reg} (${hex(BigInt(to))}). A \`switch\` often computes this address from a table.`;
+      if (link) {
+        const ret = BigInt(c.ins.pc + 4);
+        c.m.X[30] = ret;
+        c.P({ t: 'move', from: { k: 'pc' }, to: { k: 'reg', n: 30 }, val: c.val(ret, 64), role: 'dst' });
+      }
+      c.P({ t: 'branch', taken: true, from: c.ins.pc, to });
+      c.nextPc = to;
     },
   };
 }

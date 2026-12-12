@@ -1,10 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { RETURN_SENTINEL, putLE } from '../../src/core/machine';
 import { newMachine } from '../../src/core/start';
 import { x64, type Program } from '../../src/isa/x64';
-import { AREA, Driver, layout, type NativeCase } from './native';
+import { AREA, Driver, layout, x64Available, type NativeCase } from './native';
+import { DOUBLES, FLOATS, INT_LANES, fillLanes } from './values';
 
 // ---------- registers ----------
 const NAMES = ['rax', 'rcx', 'rdx', 'rbx', 'rsp', 'rbp', 'rsi', 'rdi', 'r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15'];
@@ -14,7 +14,8 @@ const CF = 0x1;
 const ZF = 0x40;
 const SF = 0x80;
 const OF = 0x800;
-const FLAGS = CF | ZF | SF | OF;
+const PF = 0x4;
+const FLAGS = CF | ZF | SF | OF | PF;
 const STATE = 16 * 8 + 16 + 16 * 16;
 const RECORD = STATE + 2 * AREA;
 
@@ -78,14 +79,6 @@ function wrapper(i: number, c: NativeCase): string {
   return L.join('\n') + '\n';
 }
 
-/** x86-64 code runs on an x86-64 machine, or on Apple Silicon through Rosetta. */
-function available(): boolean {
-  const mac = process.platform === 'darwin';
-  if (!mac && !(process.platform === 'linux' && process.arch === 'x64')) return false;
-  if (mac && process.arch === 'arm64' && spawnSync('arch', ['-x86_64', '/usr/bin/true']).status !== 0) return false;
-  return spawnSync('clang', ['--version']).status === 0;
-}
-
 // ---------- deterministic data ----------
 function prng(seed: number): () => number {
   return () => {
@@ -121,8 +114,8 @@ interface Case extends NativeCase {
 const EDGE = [0n, 1n, 5n, 0x7fffffffn, 0x80000000n, 0xffffffffn, 0x7fffffffffffffffn, 0x8000000000000000n, 0xffffffffffffffffn, 0x100000000n];
 const A = (): bigint => layout.buf + 0x100n;
 const pairInputs: Input[] = EDGE.flatMap((a) => EDGE.map((b): Input => (s) => { s.x[RAX] = a; s.x[RCX] = b; }));
-const flagInputs: Input[] = Array.from({ length: 16 }, (_, f): Input => (s) => {
-  s.flags = (f & 1 ? CF : 0) | (f & 2 ? ZF : 0) | (f & 4 ? SF : 0) | (f & 8 ? OF : 0);
+const flagInputs: Input[] = Array.from({ length: 32 }, (_, f): Input => (s) => {
+  s.flags = (f & 1 ? CF : 0) | (f & 2 ? ZF : 0) | (f & 4 ? SF : 0) | (f & 8 ? OF : 0) | (f & 16 ? PF : 0);
 });
 const memInputs: Input[] = EDGE.map((a): Input => (s) => { s.x[RDI] = A(); s.x[RSI] = 32n; s.x[RDX] = 3n; s.x[RAX] = a; });
 const vecInputs: Input[] = EDGE.flatMap((a) => EDGE.slice(0, 7).map((b): Input => (s) => {
@@ -236,6 +229,119 @@ add(
   true,
 );
 
+// ---------- the wider integer set ----------
+const both = (name: string, asm: (a: string, c: string, d: string) => string, inputs: Input[], flags = FLAGS): void => {
+  add(`${name} 32`, asm('eax', 'ecx', 'edx'), inputs, flags);
+  add(`${name} 64`, asm('rax', 'rcx', 'rdx'), inputs, flags);
+};
+const usable = (ok: (a: bigint, c: bigint) => boolean): Input[] => EDGE.flatMap((a) => EDGE.filter((c) => ok(a, c)).map((c): Input => (s) => { s.x[RAX] = a; s.x[RCX] = c; }));
+const nonZero = usable((_a, c) => (c & 0xffffffffn) !== 0n);
+
+both('adc', (a, c) => `adc ${a}, ${c}`, pairInputs);
+both('sbb', (a, c) => `sbb ${a}, ${c}`, pairInputs);
+both('adc imm', (a) => `adc ${a}, -1`, pairInputs);
+both('neg', (a) => `neg ${a}`, pairInputs);
+both('not', (a) => `not ${a}`, pairInputs);
+for (const op of ['shl', 'shr', 'sar', 'rol', 'ror']) {
+  for (const n of [1, 5, 31, 63]) both(`${op} ${n}`, (a) => `${op} ${a}, ${n}`, pairInputs, n === 1 ? FLAGS : FLAGS & ~OF);
+  both(`${op} by one`, (a) => `${op} ${a}`, pairInputs);
+  // By cl the count is whatever rcx holds: OF is defined only for a count of 1.
+  both(`${op} cl`, (a) => `mov ecx, edx\n${op} ${a}, cl`, pairInputs, FLAGS & ~OF);
+}
+for (const op of ['add', 'sub', 'adc', 'and', 'or', 'xor', 'cmp', 'test']) {
+  add(`${op} ax, cx`, `${op} ax, cx`, pairInputs);
+  add(`${op} dl, cl`, `${op} dl, cl`, pairInputs);
+}
+for (const f of ['inc ax', 'dec dx', 'neg cl', 'not dx', 'mov dx, cx', 'mov r9w, -2', 'movzx edx, cl', 'movzx edx, cx', 'movsx edx, cl', 'movsx edx, cx', 'movsx rdx, cl', 'movsx rdx, cx', 'movzx dx, cl', 'movsxd rdx, ecx', 'cdqe', 'cdq', 'cqo', 'nop', 'movabs rdx, -81985529216486896']) add(f, f, pairInputs);
+for (const op of ['shl', 'shr', 'sar']) add(`${op} al, 3`, `${op} al, 3`, pairInputs, FLAGS & ~(OF | CF));
+for (const f of ['movzx ecx, byte ptr [rdi + 3]', 'movzx ecx, word ptr [rdi + 2]', 'movsx ecx, byte ptr [rdi + 3]', 'movsx rcx, word ptr [rdi + 2]', 'mov cl, byte ptr [rdi]', 'mov cx, word ptr [rdi + 2]', 'mov byte ptr [rdi + 1], al', 'mov word ptr [rdi + 2], ax', 'mov byte ptr [rdi], -3', 'mov word ptr [rdi], 4660', 'add byte ptr [rdi], al', 'xor byte ptr [rdi + 1], 32', 'cmp byte ptr [rdi], 97', 'cmp byte ptr [rdi], al', 'add word ptr [rdi], 7']) mem(f);
+
+// Multiply and divide. After `imul` only CF and OF are defined; after a division, no flag is.
+both('imul two', (a, c) => `imul ${a}, ${c}`, pairInputs, CF | OF);
+both('imul three', (_a, c, d) => `imul ${d}, ${c}, -7`, pairInputs, CF | OF);
+both('imul large constant', (a, _c, d) => `imul ${d}, ${a}, 1000003`, pairInputs, CF | OF);
+add('imul 16', 'imul ax, cx', pairInputs, CF | OF);
+both('imul one', (_a, c) => `imul ${c}`, pairInputs, CF | OF);
+both('mul', (_a, c) => `mul ${c}`, pairInputs, CF | OF);
+add('div 32', 'xor edx, edx\ndiv ecx', nonZero, 0);
+add('div 64', 'xor edx, edx\ndiv rcx', usable((_a, c) => c !== 0n), 0);
+add('idiv 32', 'cdq\nidiv ecx', usable((a, c) => (c & 0xffffffffn) !== 0n && !((a & 0xffffffffn) === 0x80000000n && (c & 0xffffffffn) === 0xffffffffn)), 0);
+add('idiv 64', 'cqo\nidiv rcx', usable((a, c) => c !== 0n && !(a === 0x8000000000000000n && c === 0xffffffffffffffffn)), 0);
+// Of the flags of a bit scan only ZF is defined, and of `tzcnt` CF and ZF.
+both('bsf', (_a, c, d) => `bsf ${d}, ${c}`, nonZero, ZF);
+both('bsr', (_a, c, d) => `bsr ${d}, ${c}`, nonZero, ZF);
+both('rep bsf', (_a, c, d) => `rep bsf ${d}, ${c}`, pairInputs, CF | ZF);
+both('bswap', (a) => `bswap ${a}`, pairInputs);
+both('bt', (a, c) => `bt ${a}, ${c}`, pairInputs, CF);
+both('bt imm', (a) => `bt ${a}, 37`, pairInputs, CF);
+for (const op of ['shld', 'shrd']) for (const n of [1, 7, 31]) both(`${op} ${n}`, (a, c) => `${op} ${a}, ${c}, ${n}`, pairInputs, n === 1 ? CF | ZF | SF | PF | OF : CF | ZF | SF | PF);
+
+// Conditional moves and the parity conditions.
+for (const c of ['e', 'ne', 'b', 'ae', 'be', 'a', 'l', 'ge', 'le', 'g', 's', 'ns', 'o', 'no', 'p', 'np']) add(`cmov${c}`, `cmov${c} edx, ecx\ncmov${c} rbx, rsi`, flagInputs);
+add('cmov from memory', 'cmove ecx, dword ptr [rdi]\ncmovne rbx, qword ptr [rdi + 8]', memInputs);
+for (const c of ['p', 'np', 'pe', 'po']) add(`j${c}`, `mov edx, 0\nj${c} taken\nmov edx, 1\ntaken:\nmov ebx, 3`, flagInputs);
+add('setp', 'setp al\nsetnp cl', flagInputs);
+
+// The stack and indirect jumps.
+add('push and pop', 'push rax\npush rcx\npop rdx\npop rbx', pairInputs);
+add('jmp register', 'lea rax, [rip + there]\njmp rax\nmov edx, 1\nthere:\nmov ebx, 2\nmov eax, 0', [() => undefined]);
+add('call register', 'fn:\nlea rax, [rip + twice]\ncall rax\nxor eax, eax\nret\ntwice:\nadd ecx, ecx\nret', pairInputs, FLAGS, true);
+add('jump table', 'fn:\nlea rax, [rip + table]\nmovsxd rcx, dword ptr [rax + 4*rdx]\nadd rcx, rax\nxor eax, eax\njmp rcx\none:\nmov ebx, 1\nmov eax, 0\nmov ecx, 0\nret\ntwo:\nmov ebx, 2\nmov eax, 0\nmov ecx, 0\nret\n.p2align 2\ntable:\n.long one-table\n.long two-table\n', [0n, 1n].map((n): Input => (s) => { s.x[RDX] = n; }), FLAGS, true);
+
+for (const f of ['lea rdx, [4*rax]', 'lea edx, [8*rax + 7]', 'lea rdx, [2*rcx - 1]', 'lea rdx, [1*rcx]']) add(f, f, pairInputs);
+
+// ---------- SSE2 ----------
+const sse = (value: bigint[], bits: number): Input[] => value.map((_, k): Input => (s) => {
+  fillLanes(s.v[1], value, bits, k);
+  fillLanes(s.v[2], value, bits, k * 3 + 1);
+  s.x[RDI] = A();
+  putLE(s.buf, 0x100, 8, value[k]);
+  s.x[RSI] = 32n;
+  s.x[RAX] = value[k];
+  s.x[RCX] = value[(k + 5) % value.length];
+});
+const intInputs = [...sse(INT_LANES, 64), ...sse(INT_LANES, 32), ...vecInputs.slice(0, 8)];
+const intOps = [
+  ...['b', 'w', 'd', 'q'].flatMap((s) => [`padd${s}`, `psub${s}`]),
+  ...['b', 'w', 'd'].flatMap((s) => [`pcmpeq${s}`, `pcmpgt${s}`]),
+  'pand', 'pandn', 'por', 'pxor', 'andps', 'andpd', 'andnps', 'andnpd', 'orps', 'orpd', 'xorps', 'xorpd',
+  'pminub', 'pmaxub', 'pminsw', 'pmaxsw', 'pavgb', 'pavgw', 'paddusb', 'paddusw', 'psubusb', 'psubusw', 'paddsb', 'paddsw', 'psubsb', 'psubsw',
+  'pmullw', 'pmulhw', 'pmulhuw', 'pmuludq',
+  'punpcklbw', 'punpckhbw', 'punpcklwd', 'punpckhwd', 'punpckldq', 'punpckhdq', 'punpcklqdq', 'punpckhqdq', 'unpcklps', 'unpckhps', 'unpcklpd', 'unpckhpd', 'movlhps', 'movhlps',
+  'packuswb', 'packsswb', 'packssdw',
+];
+for (const op of intOps) add(op, `${op} xmm1, xmm2\n${op} xmm3, xmm3`, intInputs);
+for (const op of ['paddb', 'pand', 'punpckldq', 'pmuludq', 'packssdw']) add(`${op} from memory`, `${op} xmm1, xmmword ptr [rdi]`, intInputs);
+for (const op of ['psllw', 'pslld', 'psllq', 'psrlw', 'psrld', 'psrlq', 'psraw', 'psrad']) {
+  for (const n of [0, 1, 7, 15, 16, 31, 32, 63, 64, 255]) add(`${op} ${n}`, `${op} xmm1, ${n}`, intInputs);
+}
+for (const op of ['pslldq', 'psrldq']) for (const n of [0, 1, 4, 7, 8, 12, 15, 16, 200]) add(`${op} ${n}`, `${op} xmm1, ${n}`, intInputs);
+for (const op of ['pshufd', 'pshuflw', 'pshufhw', 'shufps']) for (const imm of [0, 27, 78, 177, 228, 255]) add(`${op} ${imm} two registers`, `${op} xmm1, xmm2, ${imm}\n${op} xmm3, xmm3, ${imm}`, intInputs);
+for (const imm of [0, 1, 2, 3]) add(`shufpd ${imm}`, `shufpd xmm1, xmm2, ${imm}`, intInputs);
+for (const f of ['movq xmm0, rax', 'movq rax, xmm1', 'movq xmm3, xmm1', 'movq xmm0, qword ptr [rdi]', 'movq qword ptr [rdi + 8], xmm1', 'movd xmm1, ecx', 'movss xmm1, xmm2', 'movsd xmm1, xmm2', 'movss xmm1, dword ptr [rdi]', 'movsd xmm1, qword ptr [rdi]', 'movss dword ptr [rdi], xmm1', 'movsd qword ptr [rdi], xmm1', 'movupd xmm0, xmmword ptr [rdi + 4]', 'movupd xmmword ptr [rdi + 4], xmm1', 'movapd xmm0, xmm1', 'paddb xmm1, xmm2\nmovdqa xmm3, xmm1\nmovdqu xmmword ptr [rdi], xmm3']) add(f, f, intInputs);
+
+// ---------- floating point ----------
+const floats = sse(FLOATS, 32);
+const doubles = sse(DOUBLES, 64);
+for (const [suffix, inputs, size] of [['ss', floats, 'dword'], ['sd', doubles, 'qword'], ['ps', floats, 'xmmword'], ['pd', doubles, 'xmmword']] as const) {
+  for (const op of ['add', 'sub', 'mul', 'div', 'min', 'max', 'sqrt', 'cmpeq', 'cmplt', 'cmple', 'cmpunord', 'cmpneq', 'cmpnlt', 'cmpnle', 'cmpord']) add(`${op}${suffix}`, `${op}${suffix} xmm1, xmm2\n${op}${suffix} xmm2, xmm2`, inputs);
+  add(`add${suffix} from memory`, `add${suffix} xmm1, ${size} ptr [rdi]`, inputs);
+}
+for (const [suffix, inputs] of [['ss', floats], ['sd', doubles]] as const) {
+  add(`ucomi${suffix}`, `ucomi${suffix} xmm1, xmm2`, inputs);
+  add(`comi${suffix}`, `comi${suffix} xmm1, xmm2`, inputs);
+  add(`ucomi${suffix} same`, `ucomi${suffix} xmm1, xmm1`, inputs);
+}
+add('cvtsi2ss/sd', 'cvtsi2ss xmm1, eax\ncvtsi2ss xmm2, rax\ncvtsi2sd xmm3, ecx\ncvtsi2sd xmm4, rcx\ncvtsi2sd xmm5, dword ptr [rdi]', pairInputs.map((f): Input => (s) => { f(s); s.x[RDI] = A(); }));
+add('cvtsi2ss rounding', 'cvtsi2ss xmm1, rax\ncvtsi2sd xmm2, rax', [0x0020000000000001n, 0x0020000000000003n, 0xffdfffffffffffffn, 0x1000001n, 0x1000003n, 0x7fffffffffffffffn, 0x20000020000001n].map((v): Input => (s) => { s.x[RAX] = v; }));
+add('cvttss2si', 'cvttss2si eax, xmm1\ncvttss2si rcx, xmm2', floats);
+add('cvttsd2si', 'cvttsd2si eax, xmm1\ncvttsd2si rcx, xmm2', doubles);
+add('cvtss2sd', 'cvtss2sd xmm3, xmm1\ncvtps2pd xmm4, xmm2', floats);
+add('cvtsd2ss', 'cvtsd2ss xmm3, xmm1\ncvtpd2ps xmm4, xmm2', doubles);
+add('cvttps2dq', 'cvttps2dq xmm3, xmm1', floats);
+add('cvttpd2dq', 'cvttpd2dq xmm3, xmm1', doubles);
+add('cvtdq2ps', 'cvtdq2ps xmm3, xmm1\ncvtdq2pd xmm4, xmm2', intInputs);
+
 // ---------- the comparison ----------
 function emulate(c: Case, input: State): State {
   const r = x64.parse(c.asm);
@@ -246,7 +352,7 @@ function emulate(c: Case, input: State): State {
   m.addRegion({ name: 'buf', base: layout.buf, bytes: input.buf.slice() });
   m.addRegion({ name: 'area', base: layout.stack, bytes: input.stack.slice() });
   m.X.splice(0, 16, ...input.x);
-  m.flags = { c: input.flags & CF ? 1 : 0, z: input.flags & ZF ? 1 : 0, n: input.flags & SF ? 1 : 0, v: input.flags & OF ? 1 : 0 };
+  m.flags = { c: input.flags & CF ? 1 : 0, z: input.flags & ZF ? 1 : 0, n: input.flags & SF ? 1 : 0, v: input.flags & OF ? 1 : 0, p: input.flags & PF ? 1 : 0 };
   m.V.splice(0, 16, ...input.v.map((v) => v.slice()));
   if (c.call) {
     m.X[RSP] -= 8n;
@@ -260,7 +366,7 @@ function emulate(c: Case, input: State): State {
   // The final `ret` to the caller ends the run before the emulator would leave the program.
   const region = (name: string): Uint8Array => m.regions.find((x) => x.name === name)!.bytes;
   const f = m.flags;
-  return { x: m.X.slice(0, 16), flags: (f.c ? CF : 0) | (f.z ? ZF : 0) | (f.n ? SF : 0) | (f.v ? OF : 0), v: m.V.slice(0, 16), buf: region('buf'), stack: region('area') };
+  return { x: m.X.slice(0, 16), flags: (f.c ? CF : 0) | (f.z ? ZF : 0) | (f.n ? SF : 0) | (f.v ? OF : 0) | (f.p ? PF : 0), v: m.V.slice(0, 16), buf: region('buf'), stack: region('area') };
 }
 
 const bytesHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -277,7 +383,7 @@ function diff(c: Case, a: State, b: State): string[] {
   return out;
 }
 
-describe.skipIf(!available())('golden: emulator vs. native x86-64', () => {
+describe.skipIf(!x64Available())('golden: emulator vs. native x86-64', () => {
   // skipIf still runs this body, so build the native binary lazily, only when a test actually runs.
   let built: Driver | undefined;
   const driver = (): Driver => (built ??= new Driver(cases, wrapper, process.platform === 'darwin' ? ['-arch', 'x86_64'] : []));

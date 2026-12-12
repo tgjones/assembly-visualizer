@@ -10,9 +10,9 @@ export interface Handler {
 
 export { ExecError, abs, fmtImm, hex, sgn } from '../trace';
 
-export const regBits = (r: RegOp): number => ({ x: 64, w: 32, q: 128, d: 64, s: 32, v: 128 })[r.cls];
+export const regBits = (r: RegOp): number => ({ x: 64, w: 32, q: 128, d: 64, s: 32, h: 16, b: 8, v: 128 })[r.cls];
 export const isGpr = (r: Op | undefined): r is RegOp => !!r && r.k === 'reg' && (r.cls === 'x' || r.cls === 'w');
-export const isVec = (r: Op | undefined, cls?: string): r is RegOp => !!r && r.k === 'reg' && (cls ? r.cls === cls : 'qvsd'.includes(r.cls));
+export const isVec = (r: Op | undefined, cls?: string): r is RegOp => !!r && r.k === 'reg' && (cls ? r.cls === cls : 'qvsdhb'.includes(r.cls));
 
 export function readGpr(m: Machine, r: RegOp): bigint {
   if (r.zr) return 0n;

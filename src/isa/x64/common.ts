@@ -10,23 +10,24 @@ export interface Handler {
 
 export const isGpr = (o: Op | undefined): o is RegOp => !!o && o.k === 'reg' && o.cls !== 'xmm';
 export const isXmm = (o: Op | undefined): o is RegOp => !!o && o.k === 'reg' && o.cls === 'xmm';
-export const bitsOf = (o: RegOp | MemOp): number => (o.k === 'mem' ? o.size * 8 : o.cls === 'r8' ? 8 : o.cls === 'r32' ? 32 : o.cls === 'r64' ? 64 : 128);
+export const bitsOf = (o: RegOp | MemOp): number => (o.k === 'mem' ? o.size * 8 : { r8: 8, r16: 16, r32: 32, r64: 64, xmm: 128 }[o.cls]);
 export const lower = (o: Op): string => o.text.toLowerCase();
 
 export function readGpr(m: Machine, r: RegOp): bigint {
   return m.X[r.n] & mask(bitsOf(r));
 }
-/** A 32-bit write clears the upper half of the register; an 8-bit write leaves the other 56 bits alone. */
+/** A write of part of a register: 8 and 16 bits leave the rest alone, while 32 bits clear the upper half. */
+export const isPartial = (r: RegOp): boolean => r.cls === 'r8' || r.cls === 'r16';
 export function writeGpr(m: Machine, r: RegOp, v: bigint): void {
-  const kept = r.cls === 'r8' ? m.X[r.n] & ~0xffn : 0n;
+  const kept = isPartial(r) ? m.X[r.n] & ~mask(bitsOf(r)) : 0n;
   m.X[r.n] = kept | (v & mask(bitsOf(r)));
 }
 export const gprLoc = (r: RegOp): Loc => ({ k: 'reg', n: r.n, w: r.cls === 'r32' });
 
-/** Writes `val` to a register and returns the effect that carries it there. After an 8-bit write the whole register is shown. */
+/** Writes `val` to a register and returns the effect that carries it there. After an 8-bit or 16-bit write the whole register is shown. */
 export function toRegister(c: Ctx, r: RegOp, from: Loc, val: Val, role: Role): Effect {
   writeGpr(c.m, r, val.raw);
-  return { t: 'move', from, to: gprLoc(r), val: r.cls === 'r8' ? c.val(c.m.X[r.n], 64) : val, role };
+  return { t: 'move', from, to: gprLoc(r), val: isPartial(r) ? c.val(c.m.X[r.n], 64) : val, role };
 }
 
 export class Ctx extends TraceBuilder {
@@ -53,14 +54,17 @@ export class Ctx extends TraceBuilder {
 /** The effective address of a memory operand, with the effects that show the calculation (none when there is nothing to add). */
 export function addressPhases(c: Ctx, mo: MemOp): bigint {
   c.role(mo.tok, 'addr', 'memory address');
-  if (mo.rip !== undefined || !mo.base) return BigInt.asUintN(64, mo.disp);
-  const base = c.m.X[mo.base.n];
-  const terms: { from: Loc; val: Val; sign: string }[] = [{ from: gprLoc(mo.base), val: c.val(base, 64), sign: '' }];
-  let addr = base;
+  if (mo.rip !== undefined || (!mo.base && !mo.index)) return BigInt.asUintN(64, mo.disp);
+  const terms: { from: Loc; val: Val; sign: string }[] = [];
+  let addr = 0n;
+  if (mo.base) {
+    addr = c.m.X[mo.base.n];
+    terms.push({ from: gprLoc(mo.base), val: c.val(addr, 64), sign: '' });
+  }
   if (mo.index) {
     const scaled = (c.m.X[mo.index.n] * BigInt(mo.scale)) & M64;
     addr += scaled;
-    terms.push({ from: gprLoc(mo.index), val: c.val(scaled, 64), sign: '+' });
+    terms.push({ from: gprLoc(mo.index), val: c.val(scaled, 64), sign: terms.length ? '+' : '' });
   }
   if (mo.disp !== 0n) {
     addr += mo.disp;
@@ -68,9 +72,10 @@ export function addressPhases(c: Ctx, mo: MemOp): bigint {
     terms.push({ from: { k: 'imm', tok: mo.tok }, val: c.val(abs, 64, fmtImm(abs)), sign: mo.disp < 0n ? '−' : '+' });
   }
   addr &= M64;
-  if (terms.length === 1) return addr;
-  const label = `address: base${mo.index ? (mo.scale > 1 ? ` + index × ${mo.scale}` : ' + index') : ''}${mo.disp !== 0n ? ' + offset' : ''}`;
-  c.P({ t: 'formula', lane: 0, label, template: `${terms.map((t, i) => `${t.sign ? ` ${t.sign} ` : ''}{${'abc'[i]}}`).join('')} = {r}` });
+  // A lone register needs no calculation, unless it is scaled.
+  if (terms.length === 1 && mo.scale === 1) return addr;
+  const parts = [mo.base ? 'base' : '', mo.index ? (mo.scale > 1 ? `index × ${mo.scale}` : 'index') : '', mo.disp !== 0n ? 'offset' : ''];
+  c.P({ t: 'formula', lane: 0, label: `address: ${parts.filter(Boolean).join(' + ')}`, template: `${terms.map((t, i) => `${t.sign ? ` ${t.sign} ` : ''}{${'abc'[i]}}`).join('')} = {r}` });
   c.P(...terms.map((t, i): Effect => ({ t: 'move', from: t.from, to: { k: 'eu', lane: 0, slot: 'abc'[i] }, val: t.val, role: 'addr' })));
   c.P({ t: 'produce', lane: 0, val: c.val(addr, 64) });
   return addr;

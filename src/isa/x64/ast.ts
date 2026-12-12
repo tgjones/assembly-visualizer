@@ -3,7 +3,7 @@ import type { LabelInfo } from '../asm';
 /** rax..r15 are numbered as the instruction encoding numbers them, so rsp is 4. */
 export interface RegOp {
   k: 'reg';
-  cls: 'r64' | 'r32' | 'r8' | 'xmm';
+  cls: 'r64' | 'r32' | 'r16' | 'r8' | 'xmm';
   n: number;
   tok: number;
   text: string;
@@ -18,7 +18,7 @@ export interface ImmOp {
 export interface MemOp {
   k: 'mem';
   /** Bytes accessed. */
-  size: 4 | 8 | 16;
+  size: 1 | 2 | 4 | 8 | 16;
   base?: RegOp;
   index?: RegOp;
   scale: number;

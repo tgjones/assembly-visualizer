@@ -134,3 +134,11 @@ export function nativeAvailable(): boolean {
   if (process.platform !== 'darwin' || process.arch !== 'arm64') return false;
   return spawnSync('clang', ['--version']).status === 0;
 }
+
+/** x86-64 code runs on an x86-64 machine, or on Apple Silicon through Rosetta. */
+export function x64Available(): boolean {
+  const mac = process.platform === 'darwin';
+  if (!mac && !(process.platform === 'linux' && process.arch === 'x64')) return false;
+  if (mac && process.arch === 'arm64' && spawnSync('arch', ['-x86_64', '/usr/bin/true']).status !== 0) return false;
+  return spawnSync('clang', ['--version']).status === 0;
+}

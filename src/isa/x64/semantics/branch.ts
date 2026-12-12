@@ -1,11 +1,11 @@
 import { RETURN_SENTINEL } from '../../../core/machine';
 import type { Flags } from '../../../core/types';
-import { flagQuestion } from '../../trace';
-import type { RegOp, TargetOp } from '../ast';
+import { flagQuestion, hex } from '../../trace';
+import type { MemOp, RegOp, TargetOp } from '../ast';
 import type { Ctx, Handler } from '../common';
 import { RSP } from '../registers';
 import { flagVal } from './alu';
-import { isGpr, lower, toRegister } from '../common';
+import { bitsOf, gprLoc, isGpr, lower, source, toRegister } from '../common';
 
 const COND: Record<string, { n: string; rule: string; sym: string; test: (f: Flags) => boolean }> = {
   e: { n: 'equal (zero)', rule: 'ZF = 1', sym: '==', test: (f) => f.z === 1 },
@@ -22,6 +22,8 @@ const COND: Record<string, { n: string; rule: string; sym: string; test: (f: Fla
   ns: { n: 'not negative', rule: 'SF = 0', sym: '≥', test: (f) => f.n === 0 },
   o: { n: 'overflow', rule: 'OF = 1', sym: 'overflowed', test: (f) => f.v === 1 },
   no: { n: 'no overflow', rule: 'OF = 0', sym: 'did not overflow', test: (f) => f.v === 0 },
+  p: { n: 'parity (unordered floats)', rule: 'PF = 1', sym: 'unordered with', test: (f) => f.p === 1 },
+  np: { n: 'no parity (ordered floats)', rule: 'PF = 0', sym: 'ordered with', test: (f) => !f.p },
 };
 const SIGNED = ['l', 'ge', 'le', 'g'];
 
@@ -70,6 +72,83 @@ export const setcc: Handler = {
   },
 };
 
+/** `cmovne` and the rest: the copy happens only when the condition holds. */
+export const cmovcc: Handler = {
+  check(i) {
+    const [d, s] = i.ops;
+    const ok = i.ops.length === 2 && isGpr(d) && d.cls !== 'r8' && ((isGpr(s) && s.cls === d.cls) || (s?.k === 'mem' && s.size * 8 === bitsOf(d)));
+    return ok ? null : `"${i.mnem}" needs a register and a register or memory of the same size`;
+  },
+  run(c) {
+    const [d, s] = c.ins.ops as [RegOp, RegOp | MemOp];
+    const bits = bitsOf(d);
+    const info = COND[c.ins.cond!];
+    const f = c.m.flags;
+    const taken = info.test(f);
+    const from = c.m.flagsFrom;
+    c.role(d.tok, 'dst', 'destination');
+    c.role(s.tok, 'src1', 'value to copy if true');
+    c.flagsIn = true;
+    c.title = `Copy if ${info.n}`;
+    c.pseudo = `if (${info.rule}) {0} = {1}`;
+    c.explain = `A conditional move: it copies ${lower(s)} into ${lower(d)} only if ${info.n}, which is when ${info.rule}.${flagQuestion(from, info.sym, SIGNED.includes(c.ins.cond!))} ${taken ? 'It is, so the value is copied.' : `It is not, so ${lower(d)} keeps its value.`} Compilers use it to choose between two values without a jump.${bits === 32 ? ' Either way, the upper 32 bits of the 64-bit register are cleared.' : ''}`;
+    const src = source(c, s, bits);
+    c.P({ t: 'formula', lane: 0, label: `condition "${c.ins.mnem}"`, template: `{a} ⇒ ${info.rule}?  {r}` });
+    c.P({ t: 'flags', mode: 'read', flags: f }, { t: 'move', from: { k: 'flags' }, to: { k: 'eu', lane: 0, slot: 'a' }, val: flagVal(f), role: 'flags' });
+    c.P({ t: 'produce', lane: 0, val: { raw: taken ? 1n : 0n, bits: 1, kind: 'text', text: taken ? 'true: copy' : 'false: keep' } });
+    if (taken) c.P(toRegister(c, d, src.from, src.val, 'src1'), bits === 32 ? { t: 'zeroUpper', n: d.n } : null);
+    else if (bits === 32) {
+      c.m.X[d.n] &= 0xffffffffn;
+      c.P({ t: 'zeroUpper', n: d.n });
+    }
+  },
+};
+
+/** The address a `jmp` or `call` goes to: a label, or a number in a register or in memory. */
+function destination(c: Ctx): { to: number; name: string; from?: { loc: ReturnType<typeof gprLoc>; val: bigint } } {
+  const t = c.ins.ops[0] as TargetOp | RegOp | MemOp;
+  if (t.k === 'target') return { to: t.pc!, name: t.name };
+  const src = source(c, t, 64);
+  return { to: Number(src.v), name: `the address in ${lower(t)}`, from: { loc: src.from, val: src.v } };
+}
+const jumpShape: Handler['check'] = (i) => {
+  const o = i.ops[0];
+  return i.ops.length === 1 && (o.k === 'target' || (o.k === 'reg' && o.cls === 'r64') || (o.k === 'mem' && o.size === 8)) ? null : `"${i.mnem}" needs a label, a 64-bit register or "qword ptr" memory`;
+};
+
+/** `push` and `pop`: a 64-bit register to or from the top of the stack. */
+const push: Handler = {
+  check: (i) => (i.ops.length === 1 && isGpr(i.ops[0]) && i.ops[0].cls === 'r64' ? null : '"push" needs a 64-bit register'),
+  run(c) {
+    const s = c.ins.ops[0] as RegOp;
+    const v = c.m.X[s.n];
+    c.role(s.tok, 'src1', 'value to save');
+    c.title = 'Push onto the stack';
+    c.pseudo = 'rsp = rsp − 8;  mem64[rsp] = {0}';
+    c.explain = `Moves the stack pointer down by 8 and writes ${lower(s)} there. Functions push the registers they must give back unchanged.`;
+    moveRsp(c, -8n);
+    const rsp = c.m.X[RSP];
+    c.m.write(rsp, 8, v);
+    c.mem = { addr: rsp, size: 8, write: true };
+    c.P({ t: 'move', from: gprLoc(s), to: { k: 'mem', addr: rsp, size: 8 }, val: c.val(v, 64), role: 'src1' });
+  },
+};
+const pop: Handler = {
+  check: (i) => (i.ops.length === 1 && isGpr(i.ops[0]) && i.ops[0].cls === 'r64' ? null : '"pop" needs a 64-bit register'),
+  run(c) {
+    const d = c.ins.ops[0] as RegOp;
+    const rsp = c.m.X[RSP];
+    const v = c.m.read(rsp, 8);
+    c.role(d.tok, 'dst', 'destination');
+    c.title = 'Pop from the stack';
+    c.pseudo = '{0} = mem64[rsp];  rsp = rsp + 8';
+    c.explain = `Reads the 8 bytes at the top of the stack into ${lower(d)} and moves the stack pointer up by 8. It undoes an earlier \`push\`.`;
+    c.mem = { addr: rsp, size: 8, write: false };
+    c.P(toRegister(c, d, { k: 'mem', addr: rsp, size: 8 }, c.val(v, 64), 'dst'));
+    moveRsp(c, 8n);
+  },
+};
+
 /** `call` and `ret` move rsp by 8; this shows the calculation and applies it. */
 function moveRsp(c: Ctx, by: 8n | -8n): void {
   const old = c.m.X[RSP];
@@ -82,40 +161,46 @@ function moveRsp(c: Ctx, by: 8n | -8n): void {
 }
 
 export const branchHandlers: Record<string, Handler> = {
+  push,
+  pop,
   jmp: {
-    check: oneTarget,
+    check: jumpShape,
     run(c) {
-      const t = target(c);
+      const t = c.ins.ops[0];
       c.role(t.tok, 'tgt', 'jump target');
       c.title = 'Jump';
       c.pseudo = 'goto {0}';
-      c.explain = `Always continues execution at ${t.name}, like a goto.`;
-      c.P({ t: 'branch', taken: true, from: c.ins.pc, to: t.pc! });
-      c.nextPc = t.pc!;
+      const d = destination(c);
+      c.explain = d.from
+        ? `Continues execution at the address held in ${t.text.toLowerCase()} (${hex(BigInt(d.to))}). A \`switch\` often computes this address from a table.`
+        : `Always continues execution at ${d.name}, like a goto.`;
+      c.P({ t: 'branch', taken: true, from: c.ins.pc, to: d.to });
+      c.nextPc = d.to;
     },
   },
   call: {
-    check: oneTarget,
+    check: jumpShape,
     run(c) {
-      const t = target(c);
+      const t = c.ins.ops[0];
       c.role(t.tok, 'tgt', 'function to call');
       c.title = 'Call a function';
       c.pseudo = 'rsp = rsp − 8;  mem64[rsp] = next address;  goto {0}';
-      if (t.pc === null) {
+      if (t.k === 'target' && t.pc === null) {
         c.explain = `Calls a function. \`${t.name}\` is not in the pasted code (library calls are not simulated), so execution stops here.`;
         c.end = { ok: false, msg: `Stopped: call to ${t.name} is not simulated` };
         c.nextPc = c.ins.pc;
         return;
       }
+      const d = destination(c);
       const ret = BigInt(c.ins.pc + 4);
-      c.explain = `Calls \`${t.name}\`: pushes the address of the next instruction onto the stack, then jumps. The function's \`ret\` pops that address to know where to come back to.`;
+      c.explain = `Calls ${d.from ? d.name : `\`${d.name}\``}: pushes the address of the next instruction onto the stack, then jumps. The function's \`ret\` pops that address to know where to come back to.`;
       moveRsp(c, -8n);
       const rsp = c.m.X[RSP];
       c.m.write(rsp, 8, ret);
       c.mem = { addr: rsp, size: 8, write: true };
       c.P({ t: 'move', from: { k: 'pc' }, to: { k: 'mem', addr: rsp, size: 8 }, val: c.val(ret, 64), role: 'dst' });
-      c.P({ t: 'branch', taken: true, from: c.ins.pc, to: t.pc });
-      c.nextPc = t.pc;
+      c.P({ t: 'branch', taken: true, from: c.ins.pc, to: d.to });
+      c.nextPc = d.to;
     },
   },
   ret: {

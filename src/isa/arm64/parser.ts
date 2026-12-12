@@ -1,6 +1,6 @@
 import type { ParseError, ProgramLine } from '../../core/types';
 import { Err, parseInt64, scanSource, splitTop } from '../asm';
-import type { ImmOp, Instruction, MemOp, Op, Program, RegOp } from './ast';
+import type { Extend, ImmOp, Instruction, MemOp, Op, Program, RegOp, ShiftKind } from './ast';
 import { check } from './semantics';
 
 const CONDS = new Set(['eq', 'ne', 'hs', 'cs', 'lo', 'cc', 'mi', 'pl', 'vs', 'vc', 'hi', 'ls', 'ge', 'lt', 'gt', 'le', 'al']);
@@ -13,7 +13,7 @@ function parseReg(t: string, tok: number): RegOp | null {
   if (l === 'wsp') return { ...base, cls: 'w', n: 31, sp: true };
   if (l === 'xzr') return { ...base, cls: 'x', n: 31, zr: true };
   if (l === 'wzr') return { ...base, cls: 'w', n: 31, zr: true };
-  const m = l.match(/^([xwqvsd])(\d+)(?:\.(\w+))?(?:\[(\d+)\])?$/);
+  const m = l.match(/^([xwqvsdbh])(\d+)(?:\.(\w+))?(?:\[(\d+)\])?$/);
   if (!m) return null;
   const n = +m[2];
   if (n > 31 || ((m[1] === 'x' || m[1] === 'w') && n > 30)) return null;
@@ -28,6 +28,8 @@ function parseReg(t: string, tok: number): RegOp | null {
 
 function parseImm(t: string, tok: number): ImmOp | null {
   if (/^#[0-9a-f]{16}$/i.test(t)) return { k: 'imm', v: BigInt('0x' + t.slice(1)), tok, text: t, bare16: true };
+  const f = t.match(/^#?(-?\d+(?:\.\d*(?:e[+-]?\d+)?|e[+-]?\d+))$/i);
+  if (f) return { k: 'imm', v: 0n, f: Number(f[1]), tok, text: t };
   // GNU assembler output (gcc) writes immediates without the '#'.
   const v = parseInt64(t.replace(/^#/, ''));
   return v === null ? null : { k: 'imm', v, tok, text: t };
@@ -70,6 +72,11 @@ function parseOperand(t: string, tok: number): Op {
     const op: MemOp = { k: 'mem', base, off, mode: mem[3] ? 'pre' : 'offset', tok, text: t, lo12, index };
     return op;
   }
+  const list = t.match(/^\{\s*([^,}]+?)\s*\}$/);
+  if (list) {
+    const r = parseReg(list[1], tok);
+    if (r?.cls === 'v') return { ...r, list: true, text: t };
+  }
   const r = parseReg(t, tok);
   if (r) return r;
   const rel = t.match(LO12);
@@ -81,7 +88,10 @@ function parseOperand(t: string, tok: number): Op {
 }
 
 /** How many register operands come before the label for instructions that name one (the label is taken whole). */
-const TARGET_AFTER: Record<string, number> = { b: 0, bl: 0, cbz: 1, cbnz: 1, adr: 1, adrp: 1 };
+const TARGET_AFTER: Record<string, number> = { b: 0, bl: 0, cbz: 1, cbnz: 1, tbz: 2, tbnz: 2, adr: 1, adrp: 1 };
+
+/** Instructions whose last operand is a condition, with how many operands they take. */
+const CONDITIONAL: Record<string, number> = { ccmp: 4, ccmn: 4, csel: 4, csinc: 4, csinv: 4, csneg: 4, fcsel: 4, cinc: 3, cinv: 3, cneg: 3, cset: 2, csetm: 2 };
 
 function splitOperands(base: string, args: string): string[] {
   const lead = TARGET_AFTER[base];
@@ -108,24 +118,26 @@ function buildOps(tokens: string[], targetTok: number): Op[] {
       ops.push({ k: 'target', pc: null, name: t.replace(/^"(.*)"$/, '$1'), tok: i, text: t });
       continue;
     }
-    const sh = t.match(/^(lsl)\s+#?(\d+)$/i);
+    const sh = t.match(/^(lsl|lsr|asr|ror)\s+#?(\d+)$/i);
     if (sh) {
       const prev = ops[ops.length - 1];
-      if (!prev || (prev.k !== 'reg' && prev.k !== 'imm')) throw new Err(`"${t}" must follow a register or an immediate`);
+      const kind = sh[1].toLowerCase() as ShiftKind;
+      if (!prev || (prev.k !== 'reg' && prev.k !== 'imm') || (prev.k === 'imm' && kind !== 'lsl')) throw new Err(`"${t}" must follow a register${kind === 'lsl' ? ' or an immediate' : ''}`);
       prev.shift = +sh[2];
       prev.shiftTok = i;
+      if (prev.k === 'reg') prev.shiftKind = kind;
       continue;
     }
-    const ex = t.match(/^([su]xtw)(?:\s+#?(\d+))?$/i);
+    const ex = t.match(/^([su]xt[bhwx])(?:\s+#?(\d+))?$/i);
     if (ex) {
       const prev = ops[ops.length - 1];
-      if (!prev || prev.k !== 'reg' || prev.cls !== 'w') throw new Err(`"${t}" must follow a w register`);
-      prev.ext = ex[1].toLowerCase() as 'uxtw' | 'sxtw';
+      if (!prev || prev.k !== 'reg' || (prev.cls !== 'w' && prev.cls !== 'x')) throw new Err(`"${t}" must follow a register`);
+      prev.ext = ex[1].toLowerCase() as Extend;
       if (ex[2] !== undefined) prev.shift = +ex[2];
       prev.shiftTok = i;
       continue;
     }
-    if (/^(lsr|asr|ror|[su]xt[bh]|[su]xtx)\b/i.test(t)) throw new Err(`The modifier "${t}" is not supported yet (only lsl)`);
+    if (/^msl\b/i.test(t)) throw new Err(`The modifier "${t}" is not supported yet`);
     const op = parseOperand(t, i);
     const prev = ops[ops.length - 1];
     if (op.k === 'imm' && prev && prev.k === 'mem' && prev.mode === 'offset' && prev.off === 0n && !prev.lo12 && !/,/.test(prev.text)) {
@@ -166,9 +178,10 @@ export function parseProgram(src: string): { program: Program; lines: ProgramLin
       const lead = TARGET_AFTER[base];
       let ccond: string | undefined;
       let opTokens = tokens;
-      if (base === 'ccmp' || base === 'ccmn') {
+      const count = CONDITIONAL[base];
+      if (count !== undefined) {
         const t = tokens[tokens.length - 1]?.toLowerCase();
-        if (tokens.length !== 4 || !CONDS.has(t)) throw new Err(`"${base}" needs four operands ending in a condition, like "${base} w8, #8, #0, ls"`);
+        if (tokens.length !== count || !CONDS.has(t)) throw new Err(`"${base}" needs ${count} operands ending in a condition${base === 'ccmp' || base === 'ccmn' ? `, like "${base} w8, #8, #0, ls"` : ''}`);
         ccond = t === 'cs' ? 'hs' : t === 'cc' ? 'lo' : t;
         opTokens = tokens.slice(0, -1);
       }
@@ -210,7 +223,7 @@ export function parseProgram(src: string): { program: Program; lines: ProgramLin
       tokens: i.tokens,
       comment: i.comment,
       srcLine: i.srcLine,
-      conditional: i.mnem === 'b.cond' || i.mnem === 'cbz' || i.mnem === 'cbnz',
+      conditional: ['b.cond', 'cbz', 'cbnz', 'tbz', 'tbnz'].includes(i.mnem),
     };
   });
   const main = labels.get('main');

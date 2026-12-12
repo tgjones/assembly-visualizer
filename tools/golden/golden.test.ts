@@ -4,6 +4,7 @@ import { Machine, RETURN_SENTINEL, putLE } from '../../src/core/machine';
 import { arm64 } from '../../src/isa/arm64';
 import type { Program } from '../../src/isa/arm64';
 import { AREA, NativeSuite, layout, nativeAvailable, type NativeCase, type State } from './native';
+import { DOUBLES, FLOATS, INT_LANES, fillLanes } from './values';
 
 // ---------- deterministic data ----------
 function prng(seed: number): () => number {
@@ -122,6 +123,213 @@ add('SumArray of examples/sum-array', sumArray, lengthInputs, true);
 const pool = (reloc: (label: string, kind: 'page' | 'off') => string): string =>
   `fn:\nadrp x8, tbl\nldr q0, [x8, ${reloc('tbl', 'off')}]\nadrp x9, tbl2\nadd x9, x9, ${reloc('tbl2', 'off')}\nldr q1, [x9]\nldr w10, [x9, #4]\nmov x8, xzr\nmov x9, xzr\nret\n.p2align 4\ntbl:\n.word 1\n.word 2\n.word 3\n.word 4\ntbl2:\n.word 0x80000000\n.word 0xdeadbeef\n.word 7\n.word 8\n`;
 cases.push({ name: 'literal pool: adrp + :lo12:', asm: pool((l) => `:lo12:${l}`), nativeAsm: pool((l) => `${l}@PAGEOFF`).replace(/adrp (x\d+), (\w+)/g, 'adrp $1, $2@PAGE'), inputs: [() => undefined], call: true });
+
+// ---------- the wider integer set ----------
+const each = (asm: string, inputs: Input[]): void => add(asm, asm, inputs);
+/** The same instruction on x and on w registers: `R` stands for the register letter. */
+const xw = (asm: string, inputs: Input[] = tripleInputs): void => {
+  for (const r of ['x', 'w']) each(asm.replace(/R/g, r), inputs);
+};
+const tripleInputs: Input[] = pairInputs.map((f, k): Input => (s) => {
+  f(s);
+  s.x[3] = EDGE[(k * 7 + 3) % EDGE.length];
+  s.nzcv = k % 16;
+});
+
+for (const op of ['and', 'orr', 'eor', 'bic', 'orn', 'eon', 'ands', 'bics', 'add', 'sub']) {
+  xw(`${op} R2, R0, R1`);
+  for (const sh of ['lsl #5', 'lsr #3', 'asr #7']) xw(`${op} R2, R0, R1, ${sh}`);
+}
+for (const op of ['and', 'orr', 'eor', 'bic']) xw(`${op} R2, R0, R1, ror #9`);
+for (const imm of ['#0xff', '#0x80000000', '#0x7ffffffe']) {
+  xw(`orr R2, R0, ${imm}`);
+  xw(`eor R2, R0, ${imm}`);
+}
+for (const op of ['adc', 'adcs', 'sbc', 'sbcs']) xw(`${op} R2, R0, R1`);
+for (const op of ['neg', 'negs', 'mvn', 'ngc']) xw(`${op} R2, R1`);
+xw('neg R2, R1, lsl #3');
+xw('mvn R2, R1, asr #4');
+xw('cmp R0, R1, asr #3');
+xw('cmn R0, R1, lsr #2');
+xw('tst R0, R1, lsl #8');
+for (const ext of ['uxtb', 'uxth', 'uxtw', 'sxtb', 'sxth', 'sxtw']) {
+  each(`add x2, x0, w1, ${ext}`, tripleInputs);
+  each(`sub x2, x0, w1, ${ext} #2`, tripleInputs);
+  each(`cmp x0, w1, ${ext}`, tripleInputs);
+  if (ext !== 'uxtw' && ext !== 'sxtw') {
+    each(`add w2, w0, w1, ${ext} #1`, tripleInputs);
+    each(`cmp w0, w1, ${ext}`, tripleInputs);
+  }
+}
+for (const op of ['lsl', 'lsr', 'asr', 'ror']) {
+  xw(`${op} R2, R0, R1`);
+  for (const n of [0, 1, 17, 31]) xw(`${op} R2, R0, #${n}`);
+}
+xw('extr R2, R0, R1, #13');
+xw('extr R2, R0, R1, #0');
+for (const [lsb, width] of [[0, 1], [3, 7], [12, 20], [31, 1], [0, 32]]) {
+  for (const op of ['ubfx', 'sbfx', 'ubfiz', 'sbfiz', 'bfi', 'bfxil']) xw(`${op} R2, R0, #${lsb}, #${width}`);
+}
+for (const op of ['mul', 'mneg', 'sdiv', 'udiv']) xw(`${op} R2, R0, R1`);
+for (const op of ['madd', 'msub']) xw(`${op} R2, R0, R1, R3`);
+for (const op of ['smull', 'umull', 'smnegl', 'umnegl']) each(`${op} x2, w0, w1`, tripleInputs);
+for (const op of ['smaddl', 'umaddl', 'smsubl', 'umsubl']) each(`${op} x2, w0, w1, x3`, tripleInputs);
+each('smulh x2, x0, x1', tripleInputs);
+each('umulh x2, x0, x1', tripleInputs);
+for (const op of ['sxtb', 'sxth']) {
+  each(`${op} w2, w0`, pairInputs);
+  each(`${op} x2, w0`, pairInputs);
+}
+each('sxtw x2, w0', pairInputs);
+each('uxtb w2, w0', pairInputs);
+each('uxth w2, w0', pairInputs);
+for (const op of ['clz', 'cls', 'rbit', 'rev', 'rev16']) xw(`${op} R2, R0`, pairInputs);
+each('rev32 x2, x0', pairInputs);
+const condInputs: Input[] = flagInputs.map((f, k): Input => (s) => { f(s); s.x[0] = EDGE[k % EDGE.length]; s.x[1] = EDGE[(k + 3) % EDGE.length]; });
+for (const c of ['eq', 'ne', 'hs', 'lo', 'mi', 'pl', 'vs', 'vc', 'hi', 'ls', 'ge', 'lt', 'gt', 'le']) {
+  for (const op of ['csel', 'csinc', 'csinv', 'csneg']) xw(`${op} R2, R0, R1, ${c}`, condInputs);
+  for (const op of ['cinc', 'cinv', 'cneg']) xw(`${op} R2, R0, ${c}`, condInputs);
+  xw(`cset R2, ${c}`, condInputs);
+  xw(`csetm R2, ${c}`, condInputs);
+}
+xw('csel R2, R0, Rzr, eq', condInputs);
+xw('csinc R2, Rzr, R1, ne', condInputs);
+each('movz x2, #0x1234, lsl #48\nmovz w3, #7, lsl #16\nmovn x4, #5\nmovn w5, #5, lsl #16', pairInputs);
+each('movk x0, #0xabcd, lsl #32\nmovk w1, #0x1234\nmovk x3, #1, lsl #48', tripleInputs);
+for (const op of ['tbz', 'tbnz']) {
+  add(`${op} low`, `mov x2, #0\n${op} w0, #3, t\nmov x2, #1\nt:\nmov x3, #3`, pairInputs);
+  add(`${op} high`, `mov x2, #0\n${op} x0, #63, t\nmov x2, #1\nt:\nmov x3, #3`, pairInputs);
+}
+add('br and blr', 'fn:\nmov x9, x30\nadrp x0, twice\nadd x0, x0, :lo12:twice\nblr x0\nadrp x1, over\nadd x1, x1, :lo12:over\nbr x1\nmov x2, #9\nover:\nmov x0, xzr\nmov x1, xzr\nmov x30, x9\nmov x9, xzr\nret\ntwice:\nadd w3, w3, w3\nret', [() => undefined], true);
+cases[cases.length - 1].nativeAsm = cases[cases.length - 1].asm.replace(/adrp (x\d), (\w+)/g, 'adrp $1, $2@PAGE').replace(/:lo12:(\w+)/g, '$1@PAGEOFF');
+
+// ---------- narrow and vector-register memory accesses ----------
+for (const f of ['ldrb w1, [x0, #3]', 'ldurb w1, [x0, #-3]', 'ldrh w1, [x0, #6]', 'ldurh w1, [x0, #-1]', 'ldrsb w1, [x0, #3]', 'ldrsb x1, [x0, #3]', 'ldursb w1, [x0, #-1]', 'ldrsh w1, [x0, #2]', 'ldrsh x1, [x0, #2]', 'ldursh x1, [x0, #-2]', 'ldursw x1, [x0, #-4]', 'ldrb w1, [x0], #1', 'ldrh w1, [x0, #2]!',
+  'strb w1, [x0, #5]', 'sturb w1, [x0, #-5]', 'strh w1, [x0, #6]', 'sturh w1, [x0, #-3]', 'strb w1, [x0], #1', 'strb wzr, [x0]',
+  'ldr b1, [x0, #3]', 'ldr h1, [x0, #6]', 'ldr s1, [x0, #4]', 'ldr d1, [x0, #8]', 'ldur d1, [x0, #-8]', 'ldr d1, [x0], #8', 'str b1, [x0, #3]', 'str h1, [x0, #6]', 'str s1, [x0, #4]', 'str d1, [x0, #8]', 'stur s1, [x0, #-4]',
+  'ldp d1, d2, [x0]', 'ldp s1, s2, [x0, #8]', 'stp d1, d2, [x0, #16]', 'stp s1, s2, [x0], #8',
+  'ld1r { v1.16b }, [x0]', 'ld1r { v1.8h }, [x0]', 'ld1r { v1.4s }, [x0]', 'ld1r { v1.2d }, [x0]', 'ld1r { v1.2s }, [x0], #4']) mem(f, f);
+
+// ---------- NEON integer ----------
+const lanes = (values: bigint[], bits: number): Input[] => values.map((_, k): Input => (s) => {
+  fillLanes(s.v[1], values, bits, k);
+  fillLanes(s.v[2], values, bits, k * 3 + 1);
+  fillLanes(s.v[3], values, bits, k * 5 + 2);
+  s.x[0] = values[k];
+  s.x[1] = values[(k + 4) % values.length];
+});
+const intInputs = [...lanes(INT_LANES, 64), ...lanes(INT_LANES, 32), ...vecInputs.slice(0, 8)];
+const neon = (asm: string): void => add(asm, asm, intInputs);
+const INT_ARRS = ['8b', '16b', '4h', '8h', '2s', '4s'];
+for (const arr of [...INT_ARRS, '2d']) {
+  for (const op of ['add', 'sub', 'cmeq', 'cmgt', 'cmge', 'cmhi', 'cmhs', 'cmtst', 'sshl', 'ushl', 'uqadd', 'uqsub', 'sqadd', 'sqsub']) neon(`${op} v0.${arr}, v1.${arr}, v2.${arr}`);
+  for (const op of ['cmeq', 'cmgt', 'cmge', 'cmlt', 'cmle']) neon(`${op} v0.${arr}, v1.${arr}, #0`);
+  neon(`neg v0.${arr}, v1.${arr}`);
+  neon(`abs v0.${arr}, v1.${arr}`);
+}
+for (const arr of INT_ARRS) {
+  for (const op of ['mul', 'smax', 'smin', 'umax', 'umin', 'sabd', 'uabd', 'urhadd', 'uhadd', 'srhadd', 'shadd', 'mla', 'mls']) neon(`${op} v0.${arr}, v1.${arr}, v2.${arr}`);
+  neon(`mla v3.${arr}, v1.${arr}, v2.${arr}`);
+}
+for (const arr of ['8b', '16b']) {
+  for (const op of ['and', 'orr', 'eor', 'bic', 'orn', 'bsl', 'bit', 'bif']) neon(`${op} v3.${arr}, v1.${arr}, v2.${arr}`);
+  neon(`mvn v0.${arr}, v1.${arr}`);
+  neon(`not v0.${arr}, v1.${arr}`);
+  neon(`cnt v0.${arr}, v1.${arr}`);
+}
+neon('mul v0.4s, v1.4s, v2.s[1]\nmla v3.4s, v1.4s, v2.s[3]\nmls v2.4s, v1.4s, v2.s[0]');
+neon('mul v0.8h, v1.8h, v2.h[5]\nmla v3.4h, v1.4h, v2.h[2]');
+for (const [arr, bits] of [['8b', 8], ['16b', 8], ['4h', 16], ['8h', 16], ['2s', 32], ['4s', 32], ['2d', 64]] as const) {
+  for (const n of [0, 1, bits - 1]) neon(`shl v0.${arr}, v1.${arr}, #${n}`);
+  for (const n of [1, 3, bits]) {
+    for (const op of ['sshr', 'ushr']) neon(`${op} v0.${arr}, v1.${arr}, #${n}`);
+    for (const op of ['ssra', 'usra']) neon(`${op} v3.${arr}, v1.${arr}, #${n}`);
+  }
+}
+for (const arr of ['8b', '16b', '4h', '8h', '2s', '4s', '2d']) {
+  for (const op of ['uzp1', 'uzp2', 'zip1', 'zip2', 'trn1', 'trn2']) neon(`${op} v0.${arr}, v1.${arr}, v2.${arr}`);
+  neon(`addp v0.${arr}, v1.${arr}, v2.${arr}`);
+}
+for (const n of [0, 1, 4, 7, 8, 12, 15]) neon(`ext v0.16b, v1.16b, v2.16b, #${n}`);
+for (const n of [0, 3, 4, 7]) neon(`ext v0.8b, v1.8b, v2.8b, #${n}`);
+neon('ext v1.16b, v1.16b, v1.16b, #8');
+for (const f of ['rev16 v0.16b', 'rev32 v0.16b', 'rev32 v0.8h', 'rev64 v0.16b', 'rev64 v0.8h', 'rev64 v0.4s']) neon(`${f}, v1.${f.split('.')[1]}`);
+for (const [s, arr] of [['b', '16b'], ['b', '8b'], ['h', '8h'], ['h', '4h'], ['s', '4s']]) {
+  for (const op of ['addv', 'smaxv', 'sminv', 'umaxv', 'uminv']) neon(`${op} ${s}0, v1.${arr}`);
+  const wide = { b: 'h', h: 's', s: 'd' }[s as 'b' | 'h' | 's'];
+  for (const op of ['saddlv', 'uaddlv']) neon(`${op} ${wide}0, v1.${arr}`);
+}
+neon('addp d0, v1.2d');
+for (const [wide, low, high] of [['8h', '8b', '16b'], ['4s', '4h', '8h'], ['2d', '2s', '4s']]) {
+  for (const sign of ['u', 's']) {
+    for (const op of ['addl', 'subl', 'mull', 'mlal', 'mlsl']) {
+      neon(`${sign}${op} v3.${wide}, v1.${low}, v2.${low}`);
+      neon(`${sign}${op}2 v3.${wide}, v1.${high}, v2.${high}`);
+    }
+    for (const op of ['addw', 'subw']) {
+      neon(`${sign}${op} v0.${wide}, v1.${wide}, v2.${low}`);
+      neon(`${sign}${op}2 v0.${wide}, v1.${wide}, v2.${high}`);
+    }
+    neon(`${sign}xtl v0.${wide}, v1.${low}`);
+    neon(`${sign}xtl2 v0.${wide}, v1.${high}`);
+    for (const n of [0, 1, 7]) {
+      neon(`${sign}shll v0.${wide}, v1.${low}, #${n}`);
+      neon(`${sign}shll2 v0.${wide}, v1.${high}, #${n}`);
+    }
+  }
+  neon(`xtn v0.${low}, v1.${wide}`);
+  neon(`xtn2 v0.${high}, v1.${wide}`);
+  neon(`umull v1.${wide}, v1.${low}, v1.${low}`);
+}
+for (const f of ['dup v0.16b, w0', 'dup v0.8h, w0', 'dup v0.4s, w0', 'dup v0.2s, w0', 'dup v0.2d, x0', 'dup v0.4s, v1.s[2]', 'dup v0.2d, v1.d[1]', 'dup v0.16b, v1.b[9]', 'mov s0, v1.s[1]', 'mov d0, v1.d[1]', 'mov b0, v1.b[3]',
+  'mov v0.16b, v1.16b', 'mov v0.8b, v1.8b', 'mov v0.b[5], w0', 'mov v0.h[3], w0', 'mov v0.d[1], x0', 'mov v0.s[2], v1.s[3]', 'mov v0.d[0], v1.d[1]', 'ins v0.s[1], w1',
+  'mov w2, v1.s[3]', 'mov x2, v1.d[1]', 'umov w2, v1.b[7]', 'umov w2, v1.h[5]', 'smov w2, v1.b[7]', 'smov x2, v1.h[5]', 'smov x2, v1.s[1]']) neon(f);
+for (const f of ['movi v0.16b, #200', 'movi v0.8b, #7', 'movi v0.8h, #129', 'movi v0.8h, #1, lsl #8', 'movi v0.4s, #63, lsl #24', 'movi v0.2s, #5, lsl #8', 'movi d0, #0x00ff00ff00ff00ff', 'mvni v0.4s, #1', 'mvni v0.8h, #3, lsl #8',
+  'orr v1.4s, #128, lsl #24', 'orr v1.8h, #1', 'bic v1.4s, #255', 'bic v1.4h, #128, lsl #8']) neon(f);
+
+// ---------- floating point ----------
+const floats = lanes(FLOATS, 32);
+const doubles = lanes(DOUBLES, 64);
+for (const [s, arrs, inputs] of [['s', ['2s', '4s'], floats], ['d', ['2d'], doubles]] as const) {
+  const fp = (asm: string): void => add(`${asm} (${s})`, asm, inputs);
+  for (const op of ['fadd', 'fsub', 'fmul', 'fdiv', 'fmax', 'fmin', 'fmaxnm', 'fminnm', 'fnmul', 'fabd']) fp(`${op} ${s}0, ${s}1, ${s}2`);
+  for (const op of ['fabs', 'fneg', 'fsqrt']) fp(`${op} ${s}0, ${s}1`);
+  for (const op of ['fmadd', 'fmsub', 'fnmadd', 'fnmsub']) fp(`${op} ${s}0, ${s}1, ${s}2, ${s}3`);
+  for (const arr of arrs) {
+    for (const op of ['fadd', 'fsub', 'fmul', 'fdiv', 'fmax', 'fmin', 'fmaxnm', 'fminnm', 'fabd', 'fcmeq', 'fcmge', 'fcmgt']) fp(`${op} v0.${arr}, v1.${arr}, v2.${arr}`);
+    for (const op of ['fabs', 'fneg', 'fsqrt']) fp(`${op} v0.${arr}, v1.${arr}`);
+    for (const op of ['fcmeq', 'fcmge', 'fcmgt', 'fcmlt', 'fcmle']) fp(`${op} v0.${arr}, v1.${arr}, #0.0`);
+    fp(`fmla v3.${arr}, v1.${arr}, v2.${arr}`);
+    fp(`fmls v3.${arr}, v1.${arr}, v2.${arr}`);
+    fp(`fmla v3.${arr}, v1.${arr}, v2.${s}[1]`);
+    fp(`fmls v3.${arr}, v1.${arr}, v2.${s}[0]`);
+    fp(`fmul v0.${arr}, v1.${arr}, v2.${s}[1]`);
+  }
+  fp(`faddp ${s}0, v1.2${s}`);
+  fp(`fcmp ${s}1, ${s}2`);
+  fp(`fcmpe ${s}1, ${s}1`);
+  fp(`fcmp ${s}1, #0.0`);
+  for (const c of ['eq', 'gt', 'mi', 'vs', 'le']) fp(`fcmp ${s}1, ${s}2\nfcsel ${s}0, ${s}1, ${s}3, ${c}`);
+  for (const op of ['fcvtzs', 'fcvtzu']) {
+    fp(`${op} w2, ${s}1\n${op} x3, ${s}2`);
+    fp(`${op} ${s}0, ${s}1`);
+    fp(`${op} w2, ${s}1, #4\n${op} x3, ${s}2, #16`);
+    for (const arr of arrs) {
+      fp(`${op} v0.${arr}, v1.${arr}`);
+      fp(`${op} v0.${arr}, v1.${arr}, #8`);
+    }
+  }
+  fp(`fmov ${s}0, ${s}1`);
+}
+add('fcvt s to d', 'fcvt d0, s1\nfcvt d2, s2', floats);
+add('fcvt d to s', 'fcvt s0, d1\nfcvt s2, d2', doubles);
+for (const op of ['scvtf', 'ucvtf']) {
+  add(`${op} from registers`, `${op} s0, w0\n${op} d1, w0\n${op} s2, x1\n${op} d3, x1`, [...pairInputs, ...[0x1000001n, 0x20000000000001n, 0x20000020000001n, 0xffffff7fffffffffn].map((v): Input => (s) => { s.x[0] = v; s.x[1] = v; })]);
+  add(`${op} fixed point`, `${op} s0, w0, #4\n${op} d1, x1, #60`, pairInputs);
+  add(`${op} vector`, `${op} v0.4s, v1.4s\n${op} v3.2d, v2.2d\n${op} v4.2s, v1.2s\n${op} s5, s1\n${op} d6, d2\n${op} v7.4s, v1.4s, #12`, intInputs);
+}
+add('fmov bits', 'fmov s0, w0\nfmov d1, x1\nfmov w2, s3\nfmov x3, d3\nfmov s4, wzr\nfmov d5, xzr\nfmov x4, v1.d[1]\nfmov v6.d[1], x0', intInputs);
+add('fmov constants', 'fmov s0, #1.00000000\nfmov d1, #-2.50000000\nfmov v2.4s, #0.50000000\nfmov v3.2d, #31.00000000\nfmov v4.2s, #-0.12500000', [() => undefined]);
 
 // ---------- the comparison ----------
 function emulate(c: Case, input: State): State {

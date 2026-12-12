@@ -17,7 +17,7 @@ function workingSet(program: Program): { x: number[]; v: number[] } {
   const x = new Set<number>();
   const v = new Set<number>();
   for (const ins of program.ins) {
-    if (ins.mnem === 'ret' || ins.mnem === 'bl') x.add(30);
+    if (ins.mnem === 'ret' || ins.mnem === 'bl' || ins.mnem === 'blr') x.add(30);
     const add = (r: RegOp): void => {
       if (r.zr) return;
       (r.cls === 'x' || r.cls === 'w' ? x : v).add(r.n);
@@ -49,9 +49,9 @@ export const arm64: Isa = {
   pcName: 'pc',
   spName: 'sp',
   regNotes: { x: '64-bit · x = all 64 bits, w = low 32', v: '128-bit · lane 0 on the left' },
-  arrLabel: (arr) => `.${arr}`,
+  arrLabel: (arr) => ({ '4f': '.4s float', '2f': '.2d float' })[arr] ?? `.${arr}`,
   stackSlots: [],
-  syntax: { comment: /(;|\/\/).*$/, register: /\b(sp|wsp|xzr|wzr|[xwqvsd]\d+)(\.\w+)?(\[\d+\])?\b/ },
+  syntax: { comment: /(;|\/\/).*$/, register: /\b(sp|wsp|xzr|wzr|[xwqvsdhb]\d+)(\.\w+)?(\[\d+\])?\b/ },
   parse: (src) => parseProgram(src),
   prepare(m, program) {
     const p = program as Program;

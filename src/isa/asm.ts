@@ -16,10 +16,14 @@ export function splitTop(s: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let cur = '';
+  let quoted = false;
+  let escaped = false;
   for (const ch of s) {
-    if (ch === '[') depth++;
-    if (ch === ']') depth--;
-    if (ch === ',' && depth === 0) {
+    if (ch === '"' && !escaped) quoted = !quoted;
+    escaped = quoted && ch === '\\' && !escaped;
+    if (ch === '[' || ch === '{') depth++;
+    if (ch === ']' || ch === '}') depth--;
+    if (ch === ',' && depth === 0 && !quoted) {
       out.push(cur.trim());
       cur = '';
     } else cur += ch;
@@ -61,8 +65,19 @@ function parseString(t: string): number[] {
   return out;
 }
 
-/** The bytes a data directive places, or null when `name` is not a data directive. */
-function dataBytes(name: string, args: string): number[] | null {
+/** A value that names labels, such as the entry `.LBB0_3-.LJTI0_0` of a jump table: filled in once every label is known. */
+interface Fixup {
+  off: number;
+  size: number;
+  plus: string;
+  minus?: string;
+  shift: number;
+}
+/** `label`, `label-label` or `(label-label)>>n`. */
+const LABEL_EXPR = /^(?:\(\s*([A-Za-z_.$][\w.$]*)\s*-\s*([A-Za-z_.$][\w.$]*)\s*\)\s*>>\s*(\d+)|([A-Za-z_.$][\w.$]*)(?:\s*-\s*([A-Za-z_.$][\w.$]*))?)$/;
+
+/** The bytes a data directive places, or null when `name` is not a data directive. `fixups` gets the values that name labels. */
+function dataBytes(name: string, args: string, fixups: Fixup[]): number[] | null {
   if (!DATA_KINDS.has(name)) return null;
   const out: number[] = [];
   if (name === 'string' || name === 'asciz' || name === 'ascii') {
@@ -89,8 +104,13 @@ function dataBytes(name: string, args: string): number[] | null {
       if (size === 4) buf.setFloat32(0, v, true);
       else buf.setFloat64(0, v, true);
     } else {
-      const v = parseInt64(a);
-      if (v === null) throw new Err(`".${name}" supports plain numbers only, not "${a}"`);
+      let v = parseInt64(a);
+      if (v === null) {
+        const m = a.match(LABEL_EXPR);
+        if (!m) throw new Err(`".${name}" supports numbers, labels and differences of labels, not "${a}"`);
+        fixups.push({ off: out.length, size, plus: m[1] ?? m[4], minus: m[2] ?? m[5], shift: Number(m[3] ?? 0) });
+        v = 0n;
+      }
       buf.setBigUint64(0, BigInt.asUintN(64, v), true);
     }
     for (let i = 0; i < size; i++) out.push(buf.getUint8(i));
@@ -127,6 +147,7 @@ export function scanSource(src: string, comments: string[]): Source {
   const raws: Raw[] = [];
   const labels = new Map<string, LabelInfo>();
   const data: number[] = [];
+  const fixups: (Fixup & { line: number; col: number; endCol: number })[] = [];
   let pending: { name: string; line: number }[] = [];
   let align = 1;
 
@@ -189,11 +210,13 @@ export function scanSource(src: string, comments: string[]): Source {
           }
           return;
         }
-        const bytes = dataBytes(name, mm[2]);
+        const here: Fixup[] = [];
+        const bytes = dataBytes(name, mm[2], here);
         if (bytes) {
           while (data.length % align) data.push(0);
           align = 1;
           bind('data', DATA_BASE + data.length);
+          for (const f of here) fixups.push({ ...f, off: data.length + f.off, line: srcLine, col, endCol });
           data.push(...bytes);
         }
       } catch (e) {
@@ -209,6 +232,15 @@ export function scanSource(src: string, comments: string[]): Source {
   });
   bind('code', raws.length * 4);
 
+  for (const f of fixups) {
+    const at = (name: string): number => {
+      const l = labels.get(name);
+      if (!l) err(f.line, f.col, f.endCol, `Unknown label "${name}"`);
+      return l?.addr ?? 0;
+    };
+    let v = BigInt.asUintN(64, BigInt(at(f.plus) - (f.minus ? at(f.minus) : 0)) >> BigInt(f.shift));
+    for (let i = 0; i < f.size; i++, v >>= 8n) data[f.off + i] = Number(v & 0xffn);
+  }
   const bytes = data.length ? new Uint8Array(Math.ceil(data.length / 16) * 16) : null;
   bytes?.set(data);
   return { raws, labels, data: bytes ? { base: BigInt(DATA_BASE), bytes } : null, errors, error: err };

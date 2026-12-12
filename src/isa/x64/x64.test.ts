@@ -51,15 +51,12 @@ describe('x64 parser', () => {
   });
   it.each([
     ['vpaddd ymm0, ymm1, ymm2', 'wider than 128 bits'],
-    ['mov ax, 1', '16-bit and high-byte'],
-    ['mov ah, 1', '16-bit and high-byte'],
-    ['mov al, byte ptr [rdi]', '8-bit and 16-bit'],
-    ['mov [rdi], al', '8-bit and 16-bit'],
-    ['shl al, 1', '32-bit or 64-bit register'],
+    ['mov ah, 1', 'high-byte'],
+    ['mov eax, ymmword ptr [rdi]', '128 bits'],
     ['sete eax', 'needs an 8-bit register'],
     ['mov al, 256', 'does not fit'],
     ['movl %edi, %eax', 'AT&T'],
-    ['imul eax, ecx', '"imul" is not supported yet'],
+    ['imul al, cl', '"imul" needs'],
     ['constructor eax', 'not supported yet'],
     ['jne nowhere', 'Unknown label'],
     ['add eax, rcx', 'same size'],

@@ -1,4 +1,5 @@
-import { getLE, type Machine, type Region } from '../core/machine';
+import type { Machine, Region } from '../core/machine';
+import { laneShape, laneText } from '../core/lanes';
 import type { Flags, Loc, Operand, Role, Trace } from '../core/types';
 import type { Arch } from '../isa/types';
 import { STACK, labelPointer } from '../core/start';
@@ -103,10 +104,6 @@ export class Stage {
     this.buildMinimap();
   }
 
-  private lanesOf(v: number): { n: number; bits: number } {
-    return this.arr[v] === '2d' ? { n: 2, bits: 64 } : { n: 4, bits: 32 };
-  }
-
   /** `blank` lanes show a placeholder until a value lands, for registers the instruction overwrites whole. */
   buildLanes(v: number, animate: boolean, blank = false): void {
     const row = this.rows.get(`v${v}`);
@@ -114,7 +111,8 @@ export class Stage {
     const lanes = row.querySelector<HTMLElement>('.lanes')!;
     for (const k of [...this.hosts.keys()]) if (k.startsWith(`l:${v}:`)) this.hosts.delete(k);
     lanes.innerHTML = '';
-    const { n, bits } = this.lanesOf(v);
+    const { n, bits } = laneShape(this.arr[v]);
+    lanes.className = `lanes n${n}`;
     const arrEl = row.querySelector('.arr')!;
     arrEl.textContent = this.arch.arrLabel(this.arr[v]);
     arrEl.setAttribute('title', `${n} lanes × ${bits}-bit`);
@@ -123,7 +121,7 @@ export class Stage {
       lanes.appendChild(lane);
       const host = lane.querySelector<HTMLElement>('.lv')!;
       this.hosts.set(`l:${v}:${i}`, host);
-      setHostText(host, blank ? '·' : BigInt.asIntN(bits, getLE(this.bytes[v], (i * bits) / 8, bits / 8)).toString());
+      setHostText(host, blank ? '·' : laneText(this.bytes[v], this.arr[v], i));
     }
     if (animate) {
       lanes.classList.add('re');
@@ -341,24 +339,19 @@ export class Stage {
     for (const n of this.ws.x) this.setReg(n, m);
     for (const n of this.ws.v) {
       this.bytes[n] = m.V[n].slice();
-      if (this.arr[n] !== m.arr[n]) this.arr[n] = m.arr[n];
-      this.buildLanesIfNeeded(n);
-      const { n: cnt, bits } = this.lanesOf(n);
-      for (let i = 0; i < cnt; i++) {
+      if (this.arr[n] !== m.arr[n]) {
+        this.arr[n] = m.arr[n];
+        this.buildLanes(n, false);
+      }
+      for (let i = 0; i < laneShape(this.arr[n]).n; i++) {
         const host = this.hosts.get(`l:${n}:${i}`);
-        if (host) setHostText(host, BigInt.asIntN(bits, getLE(this.bytes[n], (i * bits) / 8, bits / 8)).toString());
+        if (host) setHostText(host, laneText(this.bytes[n], this.arr[n], i));
       }
     }
     for (const c of this.cells) setHostText(c.host, this.cellText(c, m));
     this.setFlags(m.flags);
     setHostText(this.hosts.get('pc')!, hex(BigInt(m.pc)));
     this.updateTags(m);
-  }
-
-  private buildLanesIfNeeded(v: number): void {
-    const row = this.rows.get(`v${v}`);
-    const want = this.lanesOf(v).n;
-    if (row && row.querySelectorAll('.lane').length !== want) this.buildLanes(v, false);
   }
 
   updateTags(m: Machine): void {

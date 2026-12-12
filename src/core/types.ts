@@ -25,6 +25,8 @@ export interface Flags {
   z: number;
   c: number;
   v: number;
+  /** x64's parity flag. */
+  p?: number;
 }
 
 export type Effect =
@@ -39,8 +41,8 @@ export type Effect =
   /** A vector register changes its lane arrangement. */
   | { t: 'relayout'; v: number; arr: string; blank?: boolean }
   | { t: 'branch'; taken: boolean; from: number; to: number }
-  /** Lanes from `fromLane` upwards in a vector register are cleared. */
-  | { t: 'zero'; v: number; fromLane: number }
+  /** A vector register is cleared from byte `fromByte` upwards. */
+  | { t: 'zero'; v: number; fromByte: number }
   /** The upper 32 bits of a general register are cleared by a w-write. */
   | { t: 'zeroUpper'; n: number };
 

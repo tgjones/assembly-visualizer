@@ -2,12 +2,12 @@
 import type { ParseError, ProgramLine } from '../../core/types';
 import { Err, parseInt64, scanSource, splitTop, type LabelInfo, type Raw } from '../asm';
 import type { Instruction, MemOp, Op, Program, RegOp } from './ast';
-import { R32, R64, R8 } from './registers';
+import { R16, R32, R64, R8 } from './registers';
 import { check } from './semantics';
 
 /** Other spellings of a condition. */
-const COND_ALIAS: Record<string, string> = { z: 'e', nz: 'ne', c: 'b', nae: 'b', nb: 'ae', nc: 'ae', na: 'be', nbe: 'a', nge: 'l', nl: 'ge', ng: 'le', nle: 'g' };
-export const CONDS = ['e', 'ne', 'b', 'ae', 'be', 'a', 'l', 'ge', 'le', 'g', 's', 'ns', 'o', 'no'];
+const COND_ALIAS: Record<string, string> = { pe: 'p', po: 'np', z: 'e', nz: 'ne', c: 'b', nae: 'b', nb: 'ae', nc: 'ae', na: 'be', nbe: 'a', nge: 'l', nl: 'ge', ng: 'le', nle: 'g' };
+export const CONDS = ['e', 'ne', 'b', 'ae', 'be', 'a', 'l', 'ge', 'le', 'g', 's', 'ns', 'o', 'no', 'p', 'np'];
 
 const SIZES: Record<string, number> = { byte: 1, word: 2, dword: 4, qword: 8, xmmword: 16 };
 
@@ -16,11 +16,12 @@ function parseReg(t: string, tok: number): RegOp | null {
   const base = { k: 'reg' as const, tok, text: t };
   if (R64.includes(l)) return { ...base, cls: 'r64', n: R64.indexOf(l) };
   if (R32.includes(l)) return { ...base, cls: 'r32', n: R32.indexOf(l) };
+  if (R16.includes(l)) return { ...base, cls: 'r16', n: R16.indexOf(l) };
   if (R8.includes(l)) return { ...base, cls: 'r8', n: R8.indexOf(l) };
   const x = l.match(/^xmm(\d+)$/);
   if (x && +x[1] < 16) return { ...base, cls: 'xmm', n: +x[1] };
   if (/^([yz]mm\d+)$/.test(l)) throw new Err(`"${t}" is wider than 128 bits. Only XMM registers are supported: compile without -mavx or -march`);
-  if (/^([abcd][hx]|[sd]i|[sb]p|r\d+w)$/.test(l)) throw new Err(`The 16-bit and high-byte registers, such as "${t}", are not supported yet`);
+  if (/^[abcd]h$/.test(l)) throw new Err(`The high-byte registers, such as "${t}", are not supported yet`);
   return null;
 }
 
@@ -73,7 +74,6 @@ function parseOperand(t: string, tok: number): Op {
     const word = mem[1]?.toLowerCase();
     if (word && /^[yz]mmword$/.test(word)) throw new Err('Only accesses of 128 bits (xmmword) and less are supported');
     if (word && !(word in SIZES)) throw new Err(`Unknown size "${mem[1]} ptr"`);
-    if (word && SIZES[word] < 4) throw new Err('8-bit and 16-bit accesses are not supported yet');
     return parseMem(t, mem[2], word ? SIZES[word] : undefined, tok);
   }
   const r = parseReg(t, tok);
@@ -86,17 +86,22 @@ function parseOperand(t: string, tok: number): Op {
 const isJump = (mnem: string): boolean => mnem === 'call' || mnem.startsWith('j');
 
 function parseInstruction(r: Raw, labels: Map<string, LabelInfo>, end: number): Instruction {
-  const tokens = isJump(r.mnem) ? (r.args.trim() ? [r.args.trim()] : []) : splitTop(r.args);
+  // Compilers write `tzcnt` as "rep bsf": the prefix turns `bsf` into `tzcnt` on any processor since 2013.
+  const prefixed = r.mnem === 'rep' ? r.args.match(/^bsf\s+(.*)$/i) : null;
+  const mnem = prefixed ? 'rep bsf' : r.mnem;
+  const args = prefixed ? prefixed[1] : r.args;
+  const tokens = isJump(mnem) ? (args.trim() ? [args.trim()] : []) : splitTop(args);
   if (/%[a-z]/i.test(r.args)) throw new Err('This looks like AT&T syntax. Turn on Intel syntax in the compiler output options');
   let cond: string | undefined;
-  const prefix = r.mnem.match(/^(set|j(?!mp$))/)?.[0];
+  const prefix = r.mnem.match(/^(set|cmov|j(?!mp$))/)?.[0];
   if (prefix) {
     const c = r.mnem.slice(prefix.length);
     cond = COND_ALIAS[c] ?? c;
     if (!CONDS.includes(cond)) throw new Err(`"${r.mnem}" is not supported yet`);
   }
   const ops = tokens.map((t, i): Op => {
-    if (!isJump(r.mnem)) return parseOperand(t, i);
+    // `jmp rax` and `call qword ptr [...]` take the address from a register or memory.
+    if (!isJump(r.mnem) || parseReg(t, i) || t.includes('[')) return parseOperand(t, i);
     const name = t.replace(/^"(.*)"$/, '$1');
     const l = labels.get(name);
     if (!l && r.mnem !== 'call') throw new Err(`Unknown label "${name}"`);
@@ -110,8 +115,7 @@ function parseInstruction(r: Raw, labels: Map<string, LabelInfo>, end: number): 
     if (o.k !== 'mem') continue;
     if (!o.size) {
       if (!reg) throw new Err(`Say how many bytes "${o.text}" is, as in "dword ptr ${o.text}"`);
-      if (reg.cls === 'r8') throw new Err('8-bit and 16-bit accesses are not supported yet');
-      o.size = reg.cls === 'r64' ? 8 : reg.cls === 'r32' ? 4 : 16;
+      o.size = ({ r8: 1, r16: 2, r32: 4, r64: 8, xmm: 16 } as const)[reg.cls];
     }
     if (o.rip !== undefined) {
       const l = labels.get(o.rip);
@@ -119,7 +123,7 @@ function parseInstruction(r: Raw, labels: Map<string, LabelInfo>, end: number): 
       o.disp += BigInt(l.addr);
     }
   }
-  return { pc: r.pc, mnem: r.mnem, cond, ops, tokens, comment: r.comment, srcLine: r.srcLine, text: `${r.mnem} ${tokens.join(', ')}`.trim() };
+  return { pc: r.pc, mnem, cond, ops, tokens, comment: r.comment, srcLine: r.srcLine, text: `${mnem} ${tokens.join(', ')}`.trim() };
 }
 
 export function parseProgram(src: string): { program: Program; lines: ProgramLine[]; errors: ParseError[] } {
