@@ -61,8 +61,8 @@ function move128(aligned: boolean): Handler {
   };
 }
 
-/** `paddd` and `pxor`: the first register and a source, lane by lane, into the first register. */
-function lanewise(name: string, sym: string, title: string, op: (a: bigint, b: bigint) => bigint): Handler {
+/** `paddd`, `psubd`, `pxor` and `pcmpeqd`: the first register and a source, lane by lane, into the first register. */
+function lanewise(name: 'paddd' | 'psubd' | 'pxor' | 'pcmpeqd', sym: string, title: string, op: (a: bigint, b: bigint) => bigint): Handler {
   return {
     check: (i) => (i.ops.length === 2 && isXmm(i.ops[0]) && isXmmOrMem128(i.ops[1]) ? null : `"${name}" needs an xmm register and an xmm register or "xmmword ptr" memory`),
     run(c) {
@@ -71,8 +71,9 @@ function lanewise(name: string, sym: string, title: string, op: (a: bigint, b: b
       c.role(s.tok, 'src2', 'source 2');
       c.title = title;
       c.pseudo = `{0}[i] = {0}[i] ${sym} {1}[i]     for i = 0, 1, 2, 3`;
-      // A register XORed with itself is 0 whatever it held: the old lanes are not worth showing.
-      if (name === 'pxor' && s.k === 'reg' && s.n === d.n) {
+      // A register XORed or compared with itself gives the same result whatever it held: the old lanes are not worth showing.
+      const self = s.k === 'reg' && s.n === d.n;
+      if (name === 'pxor' && self) {
         c.explain = `Anything XORed with itself is 0, so this clears all 128 bits of ${lower(d)}. Compilers do this to zero a vector accumulator before a loop.`;
         c.pseudo = '{0} = 0';
         const pre = c.relayout(d.n, '4s');
@@ -81,10 +82,22 @@ function lanewise(name: string, sym: string, title: string, op: (a: bigint, b: b
         c.P({ t: 'zero', v: d.n, fromLane: 0 });
         return;
       }
-      c.explain =
-        name === 'paddd'
-          ? `"d" means 32-bit lanes. One instruction does four separate additions side by side: each lane of ${lower(d)} gets the matching lane of ${s.k === 'mem' ? 'the 16 bytes in memory' : lower(s)} added to it. This is SIMD: Single Instruction, Multiple Data.`
-          : `Sets each bit of ${lower(d)} to 1 where it differs from the same bit of the source. It works on all 128 bits.`;
+      if (name === 'pcmpeqd' && self) {
+        c.explain = `Every lane equals itself, so this sets all 128 bits of ${lower(d)} to 1: each 32-bit lane reads as −1. It is a short way to make that constant without reading memory.`;
+        c.pseudo = '{0}[i] = -1     for i = 0, 1, 2, 3';
+        const pre = c.relayout(d.n, '4s', true);
+        if (pre) c.P(pre);
+        LANES.forEach((i) => c.m.setLane(d.n, i, 32, M32));
+        c.P(...LANES.map((i): Effect => ({ t: 'move', from: { k: 'imm', tok: s.tok }, to: L(d.n, i), val: c.val(M32, 32), role: 'src1' })));
+        return;
+      }
+      const other = s.k === 'mem' ? 'the 16 bytes in memory' : lower(s);
+      c.explain = {
+        paddd: `"d" means 32-bit lanes. One instruction does four separate additions side by side: each lane of ${lower(d)} gets the matching lane of ${other} added to it. This is SIMD: Single Instruction, Multiple Data.`,
+        psubd: `Four separate 32-bit subtractions side by side: the matching lane of ${other} is subtracted from each lane of ${lower(d)}. Subtracting a lane of −1 adds 1.`,
+        pxor: `Sets each bit of ${lower(d)} to 1 where it differs from the same bit of the source. It works on all 128 bits.`,
+        pcmpeqd: `Compares the four 32-bit lanes side by side: a lane of ${lower(d)} becomes −1 (all bits 1) if it equals the matching lane of ${other}, and 0 if not.`,
+      }[name];
       const src = lanes(c, s, true);
       const pre = c.relayout(d.n, '4s');
       if (pre) c.P(pre);
@@ -182,7 +195,9 @@ export const simdHandlers: Record<string, Handler> = {
   movdqa: move128(true),
   movaps: move128(true),
   paddd: lanewise('paddd', '+', 'Add, 4 lanes at once (SIMD)', (a, b) => a + b),
+  psubd: lanewise('psubd', '−', 'Subtract, 4 lanes at once (SIMD)', (a, b) => a - b),
   pxor: lanewise('pxor', '^', 'Exclusive OR of 128 bits', (a, b) => a ^ b),
+  pcmpeqd: lanewise('pcmpeqd', '==', 'Compare 4 lanes for equality (SIMD)', (a, b) => (a === b ? M32 : 0n)),
   pshufd,
   movd,
 };

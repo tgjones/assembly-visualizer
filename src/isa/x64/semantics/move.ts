@@ -1,5 +1,6 @@
+import type { Loc } from '../../../core/types';
 import type { ImmOp, MemOp, RegOp } from '../ast';
-import { type Handler, addressPhases, bitsOf, gprLoc, immFits, isGpr, lower, source, writeGpr } from '../common';
+import { type Handler, addressPhases, bitsOf, gprLoc, immFits, isGpr, lower, source, toRegister } from '../common';
 import { fmtImm } from '../../trace';
 
 export const moveHandlers: Record<string, Handler> = {
@@ -32,7 +33,6 @@ export const moveHandlers: Record<string, Handler> = {
       }
       const src = source(c, s, bits);
       c.role(s.tok, s.k === 'mem' ? 'addr' : 'src1', s.k === 'mem' ? 'memory to read' : 'source');
-      writeGpr(c.m, d, src.v);
       c.pseudo = '{0} = {1}';
       if (s.k === 'mem') {
         c.title = 'Load from memory';
@@ -45,7 +45,49 @@ export const moveHandlers: Record<string, Handler> = {
         c.explain = `Copies the value in ${lower(s)} into ${lower(d)}. ${lower(s)} itself is unchanged.`;
       }
       if (bits === 32) c.explain += ` Writing a 32-bit register also clears the upper 32 bits of the 64-bit one.`;
-      c.P({ t: 'move', from: src.from, to: gprLoc(d), val: src.val, role: 'src1' }, bits === 32 ? { t: 'zeroUpper', n: d.n } : null);
+      if (bits === 8) c.explain += ` Only the lowest 8 bits of the full register change.`;
+      c.P(toRegister(c, d, src.from, src.val, 'src1'), bits === 32 ? { t: 'zeroUpper', n: d.n } : null);
+    },
+  },
+  movsxd: {
+    check(i) {
+      const [d, s] = i.ops;
+      const from32 = (s?.k === 'reg' && s.cls === 'r32') || (s?.k === 'mem' && s.size === 4);
+      return i.ops.length === 2 && d.k === 'reg' && d.cls === 'r64' && from32 ? null : '"movsxd" needs a 64-bit register and a 32-bit register or "dword ptr" memory';
+    },
+    run(c) {
+      const [d, s] = c.ins.ops as [RegOp, RegOp | MemOp];
+      c.role(d.tok, 'dst', 'destination');
+      const src = source(c, s, 32);
+      c.role(s.tok, s.k === 'mem' ? 'addr' : 'src1', s.k === 'mem' ? 'memory to read' : 'source');
+      const wide = c.val(BigInt.asIntN(32, src.v), 64);
+      c.title = 'Widen a signed 32-bit number to 64 bits';
+      c.pseudo = '{0} = sign_extend({1})';
+      c.explain = `${s.k === 'mem' ? 'Reads 4 bytes from memory' : `Takes ${lower(s)}`} and copies its sign bit into the upper 32 bits of ${lower(d)}, so that a negative number stays negative. Compilers do this before comparing an int with a 64-bit counter.`;
+      c.P({ t: 'formula', lane: 0, label: 'sign extend', template: '64-bit {a} = {r}' });
+      c.P({ t: 'move', from: src.from, to: { k: 'eu', lane: 0, slot: 'a' }, val: src.val, role: 'src1' });
+      c.P({ t: 'produce', lane: 0, val: wide });
+      c.P(toRegister(c, d, { k: 'eu', lane: 0, slot: 'r' }, wide, 'dst'));
+    },
+  },
+  lea: {
+    check(i) {
+      const [d, s] = i.ops;
+      return i.ops.length === 2 && d.k === 'reg' && (d.cls === 'r64' || d.cls === 'r32') && s.k === 'mem' ? null : '"lea" needs a 32-bit or 64-bit register and an address';
+    },
+    run(c) {
+      const [d, s] = c.ins.ops as [RegOp, MemOp];
+      const bits = bitsOf(d);
+      c.role(d.tok, 'dst', 'destination');
+      const addr = addressPhases(c, s);
+      c.role(s.tok, 'src1', 'address to compute');
+      c.title = 'Compute an address';
+      c.pseudo = '{0} = address of {1}';
+      c.explain = `Works out the address inside the brackets and puts the address itself in ${lower(d)}. No memory is read. Compilers use it to make pointers, and also for simple arithmetic.`;
+      // With more than one term the execution unit has just added them up; otherwise the value comes straight from its one source.
+      const summed = c.phases.length > 0;
+      const from: Loc = summed ? { k: 'eu', lane: 0, slot: 'r' } : s.base && s.rip === undefined ? gprLoc(s.base) : { k: 'imm', tok: s.tok };
+      c.P(toRegister(c, d, from, c.val(addr, bits), 'dst'), bits === 32 ? { t: 'zeroUpper', n: d.n } : null);
     },
   },
 };

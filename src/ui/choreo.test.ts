@@ -69,6 +69,14 @@ describe('choreographer', () => {
     expect(a.emptySlots).toBe(0);
     expect(b.snaps).toEqual(a.snaps);
   }, 60000);
+  it.each(['copy-add-x64', 'copy-add-vectorizable-x64'])('animates all of examples/%s', async (name) => {
+    const asm = readFileSync(`examples/${name}/${name}.s`, 'utf8');
+    const a = await runSteps(400, 1, x64, asm);
+    const b = await runSteps(400, 0, x64, asm);
+    expect(a.unresolved).toEqual([]);
+    expect(a.emptySlots).toBe(0);
+    expect(b.snaps).toEqual(a.snaps);
+  }, 120000);
   it('lands every move in an existing host and fills every formula slot', async () => {
     const r = await runSteps(40, 1);
     expect(r.unresolved).toEqual([]);

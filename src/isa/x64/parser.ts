@@ -2,7 +2,7 @@
 import type { ParseError, ProgramLine } from '../../core/types';
 import { Err, parseInt64, scanSource, splitTop, type LabelInfo, type Raw } from '../asm';
 import type { Instruction, MemOp, Op, Program, RegOp } from './ast';
-import { R32, R64 } from './registers';
+import { R32, R64, R8 } from './registers';
 import { check } from './semantics';
 
 /** Other spellings of a condition. */
@@ -16,10 +16,11 @@ function parseReg(t: string, tok: number): RegOp | null {
   const base = { k: 'reg' as const, tok, text: t };
   if (R64.includes(l)) return { ...base, cls: 'r64', n: R64.indexOf(l) };
   if (R32.includes(l)) return { ...base, cls: 'r32', n: R32.indexOf(l) };
+  if (R8.includes(l)) return { ...base, cls: 'r8', n: R8.indexOf(l) };
   const x = l.match(/^xmm(\d+)$/);
   if (x && +x[1] < 16) return { ...base, cls: 'xmm', n: +x[1] };
   if (/^([yz]mm\d+)$/.test(l)) throw new Err(`"${t}" is wider than 128 bits. Only XMM registers are supported: compile without -mavx or -march`);
-  if (/^([abcd][lhx]|[sd]il?|[sb]pl?|r\d+[bw])$/.test(l)) throw new Err(`The 8-bit and 16-bit registers, such as "${t}", are not supported yet`);
+  if (/^([abcd][hx]|[sd]i|[sb]p|r\d+w)$/.test(l)) throw new Err(`The 16-bit and high-byte registers, such as "${t}", are not supported yet`);
   return null;
 }
 
@@ -88,8 +89,9 @@ function parseInstruction(r: Raw, labels: Map<string, LabelInfo>, end: number): 
   const tokens = isJump(r.mnem) ? (r.args.trim() ? [r.args.trim()] : []) : splitTop(r.args);
   if (/%[a-z]/i.test(r.args)) throw new Err('This looks like AT&T syntax. Turn on Intel syntax in the compiler output options');
   let cond: string | undefined;
-  if (r.mnem.startsWith('j') && r.mnem !== 'jmp') {
-    const c = r.mnem.slice(1);
+  const prefix = r.mnem.match(/^(set|j(?!mp$))/)?.[0];
+  if (prefix) {
+    const c = r.mnem.slice(prefix.length);
     cond = COND_ALIAS[c] ?? c;
     if (!CONDS.includes(cond)) throw new Err(`"${r.mnem}" is not supported yet`);
   }
@@ -108,6 +110,7 @@ function parseInstruction(r: Raw, labels: Map<string, LabelInfo>, end: number): 
     if (o.k !== 'mem') continue;
     if (!o.size) {
       if (!reg) throw new Err(`Say how many bytes "${o.text}" is, as in "dword ptr ${o.text}"`);
+      if (reg.cls === 'r8') throw new Err('8-bit and 16-bit accesses are not supported yet');
       o.size = reg.cls === 'r64' ? 8 : reg.cls === 'r32' ? 4 : 16;
     }
     if (o.rip !== undefined) {

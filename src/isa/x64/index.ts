@@ -43,7 +43,7 @@ export const x64: Isa = {
   arrLabel: (arr) => (arr === '2d' ? '2 × 64' : '4 × 32'),
   // The return address that the caller's `call` pushed.
   stackSlots: [{ off: -8, size: 8, label: 'return address' }],
-  syntax: { comment: /[#;].*$/, register: /\b([re](?:ax|bx|cx|dx|si|di|sp|bp|ip)|r(?:8|9|1[0-5])d?|xmm\d+)\b/ },
+  syntax: { comment: /[#;].*$/, register: /\b([re](?:ax|bx|cx|dx|si|di|sp|bp|ip)|r(?:8|9|1[0-5])[db]?|[abcd]l|[sd]il|[sb]pl|xmm\d+)\b/ },
   parse: (src) => parseProgram(src),
   prepare(m, program) {
     const p = program as Program;

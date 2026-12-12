@@ -4,13 +4,13 @@ import { ExecError } from '../../trace';
 import type { Instruction, Program } from '../ast';
 import { Ctx, type Handler } from '../common';
 import { aluHandlers } from './alu';
-import { branchHandlers, jcc } from './branch';
+import { branchHandlers, jcc, setcc } from './branch';
 import { moveHandlers } from './move';
 import { simdHandlers } from './simd';
 
 const HANDLERS: Record<string, Handler> = { ...moveHandlers, ...aluHandlers, ...branchHandlers, ...simdHandlers };
 
-const handlerOf = (i: Instruction): Handler | undefined => (i.cond ? jcc : Object.hasOwn(HANDLERS, i.mnem) ? HANDLERS[i.mnem] : undefined);
+const handlerOf = (i: Instruction): Handler | undefined => (i.cond ? (i.mnem.startsWith('set') ? setcc : jcc) : Object.hasOwn(HANDLERS, i.mnem) ? HANDLERS[i.mnem] : undefined);
 
 export function check(i: Instruction): string | null {
   const h = handlerOf(i);

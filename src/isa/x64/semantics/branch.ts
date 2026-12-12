@@ -1,10 +1,11 @@
 import { RETURN_SENTINEL } from '../../../core/machine';
 import type { Flags } from '../../../core/types';
 import { flagQuestion } from '../../trace';
-import type { TargetOp } from '../ast';
+import type { RegOp, TargetOp } from '../ast';
 import type { Ctx, Handler } from '../common';
 import { RSP } from '../registers';
 import { flagVal } from './alu';
+import { isGpr, lower, toRegister } from '../common';
 
 const COND: Record<string, { n: string; rule: string; sym: string; test: (f: Flags) => boolean }> = {
   e: { n: 'equal (zero)', rule: 'ZF = 1', sym: '==', test: (f) => f.z === 1 },
@@ -45,6 +46,27 @@ export const jcc: Handler = {
     c.P({ t: 'produce', lane: 0, val: { raw: taken ? 1n : 0n, bits: 1, kind: 'text', text: taken ? 'true: jump' : 'false: no jump' } });
     c.P({ t: 'branch', taken, from: c.ins.pc, to: taken ? t.pc! : c.ins.pc + 4 });
     if (taken) c.nextPc = t.pc!;
+  },
+};
+
+/** `sete`, `setb` and the rest: 1 in a byte register when the condition holds, else 0. */
+export const setcc: Handler = {
+  check: (i) => (i.ops.length === 1 && isGpr(i.ops[0]) && i.ops[0].cls === 'r8' ? null : `"${i.mnem}" needs an 8-bit register`),
+  run(c) {
+    const d = c.ins.ops[0] as RegOp;
+    const info = COND[c.ins.cond!];
+    const f = c.m.flags;
+    const bit = info.test(f) ? 1n : 0n;
+    const from = c.m.flagsFrom;
+    c.role(d.tok, 'dst', 'destination byte');
+    c.flagsIn = true;
+    c.title = `Set a byte if ${info.n}`;
+    c.pseudo = `{0} = (${info.rule}) ? 1 : 0`;
+    c.explain = `Reads the flags${from ? ` that \`${from.text}\` set` : ''} and writes 1 to ${lower(d)} if ${info.n}, which is when ${info.rule}, and 0 if not.${flagQuestion(from, info.sym, SIGNED.includes(c.ins.cond!))} Only the lowest 8 bits of the full register change.`;
+    c.P({ t: 'formula', lane: 0, label: `condition "${c.ins.mnem}"`, template: `{a} ⇒ ${info.rule}?  {r}` });
+    c.P({ t: 'flags', mode: 'read', flags: f }, { t: 'move', from: { k: 'flags' }, to: { k: 'eu', lane: 0, slot: 'a' }, val: flagVal(f), role: 'flags' });
+    c.P({ t: 'produce', lane: 0, val: c.val(bit, 8) });
+    c.P(toRegister(c, d, { k: 'eu', lane: 0, slot: 'r' }, c.val(bit, 8), 'dst'));
   },
 };
 

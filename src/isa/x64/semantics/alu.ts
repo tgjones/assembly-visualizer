@@ -2,9 +2,9 @@ import { mask } from '../../../core/machine';
 import type { Effect, Flags, Loc, Val } from '../../../core/types';
 import { fmtImm, hex } from '../../trace';
 import type { ImmOp, Instruction, MemOp, RegOp } from '../ast';
-import { type Ctx, type Handler, addressPhases, bitsOf, gprLoc, immFits, isGpr, lower, source, writeGpr } from '../common';
+import { type Ctx, type Handler, addressPhases, bitsOf, gprLoc, immFits, isGpr, lower, source, toRegister, writeGpr } from '../common';
 
-type Kind = 'add' | 'sub' | 'cmp' | 'and' | 'test' | 'xor' | 'inc' | 'shl' | 'shr';
+type Kind = 'add' | 'sub' | 'cmp' | 'and' | 'or' | 'test' | 'xor' | 'inc' | 'dec' | 'shl' | 'shr';
 
 /** ZF and SF of a result; CF and OF as given. */
 const flagsOf = (r: bigint, bits: number, cf: boolean, of: boolean): Flags => ({ n: Number((r >> BigInt(bits - 1)) & 1n), z: r === 0n ? 1 : 0, c: cf ? 1 : 0, v: of ? 1 : 0 });
@@ -30,8 +30,7 @@ function finish(c: Ctx, d: RegOp | null, mem: { addr: bigint; size: number } | n
   const out: Effect[] = [];
   const from: Loc = { k: 'eu', lane: 0, slot: 'r' };
   if (d) {
-    writeGpr(c.m, d, val.raw);
-    out.push({ t: 'move', from, to: gprLoc(d), val, role: 'dst' });
+    out.push(toRegister(c, d, from, val, 'dst'));
     if (d.cls === 'r32') out.push({ t: 'zeroUpper', n: d.n });
   } else if (mem) {
     c.m.write(mem.addr, mem.size, val.raw);
@@ -44,8 +43,8 @@ function finish(c: Ctx, d: RegOp | null, mem: { addr: bigint; size: number } | n
   c.P(...out);
 }
 
-const SYM: Record<Kind, string> = { add: '+', sub: '−', cmp: '−', and: '&', test: '&', xor: '^', inc: '+', shl: '<<', shr: '>>' };
-const TITLE: Record<Kind, string> = { add: 'Add', sub: 'Subtract', cmp: 'Compare', and: 'Bitwise AND', test: 'Test bits', xor: 'Bitwise exclusive OR', inc: 'Add one', shl: 'Shift left', shr: 'Shift right' };
+const SYM: Record<Kind, string> = { add: '+', sub: '−', cmp: '−', and: '&', or: '|', test: '&', xor: '^', inc: '+', dec: '−', shl: '<<', shr: '>>' };
+const TITLE: Record<Kind, string> = { add: 'Add', sub: 'Subtract', cmp: 'Compare', and: 'Bitwise AND', or: 'Bitwise OR', test: 'Test bits', xor: 'Bitwise exclusive OR', inc: 'Add one', dec: 'Subtract one', shl: 'Shift left', shr: 'Shift right' };
 
 function checkBinary(kind: Kind) {
   return (i: Instruction): string | null => {
@@ -76,7 +75,7 @@ function binary(kind: Kind): Handler {
         a = { v, from: { k: 'mem', addr, size: dOp.size }, val: c.val(v, bits) };
       } else a = source(c, dOp, bits);
       const b = source(c, sOp, bits);
-      const bitwise = kind === 'and' || kind === 'test' || kind === 'xor';
+      const bitwise = kind === 'and' || kind === 'or' || kind === 'test' || kind === 'xor';
       const mk = (raw: bigint): Val => {
         const v = c.val(raw, bits);
         if (bitwise && raw >= 256n) v.text = hex(raw);
@@ -85,7 +84,7 @@ function binary(kind: Kind): Handler {
       let r: bigint;
       let f: Flags;
       if (bitwise) {
-        r = kind === 'xor' ? a.v ^ b.v : a.v & b.v;
+        r = kind === 'xor' ? a.v ^ b.v : kind === 'or' ? a.v | b.v : a.v & b.v;
         f = flagsOf(r, bits, false, false);
       } else ({ r, f } = kind === 'add' ? addFlags(a.v, b.v, bits) : subFlags(a.v, b.v, bits));
 
@@ -106,6 +105,9 @@ function binary(kind: Kind): Handler {
           c.explain = `Keeps only the bits of ${A} that are also 1 in ${B}.${tz > 0 ? ` The low ${tz} bits of the mask are 0, so this also rounds down to a multiple of ${2 ** tz}.` : ''}${fromMem}`;
           break;
         }
+        case 'or':
+          c.explain = `Sets each bit of ${A} to 1 where it is 1 in ${A} or in ${B}, so the result is 0 only when both are 0.${fromMem}`;
+          break;
         case 'xor':
           c.explain =
             sOp.k === 'reg' && dOp.k === 'reg' && sOp.n === dOp.n
@@ -119,6 +121,7 @@ function binary(kind: Kind): Handler {
           c.explain = `Computes ${A} & ${B} only to set the flags, then throws the result away.${sOp.k === 'reg' && dOp.k === 'reg' && sOp.n === dOp.n ? ` With the same register twice this asks whether ${A} is zero or negative.` : ' ZF = 1 means none of those bits were set.'}`;
           break;
       }
+      if (bits === 8 && !discard) c.explain += ` Only the lowest 8 bits of the full register change.`;
       c.m.flagsFrom = { text: c.ins.text, kind: kind === 'cmp' ? 'cmp' : 'result', a: a.v, b: b.v, r, bits };
       c.P({ t: 'formula', lane: 0, label: TITLE[kind].toLowerCase(), template: `{a} ${SYM[kind]} {b} = {r}${discard ? '   (result discarded)' : ''}` });
       c.P(
@@ -131,41 +134,47 @@ function binary(kind: Kind): Handler {
   };
 }
 
-const inc: Handler = {
-  check: (i) => (i.ops.length === 1 && (isGpr(i.ops[0]) || (i.ops[0].k === 'mem' && i.ops[0].size <= 8)) ? null : '"inc" needs a register or memory operand'),
-  run(c) {
-    const d = c.ins.ops[0] as RegOp | MemOp;
-    const bits = bitsOf(d);
-    let addr: bigint | null = null;
-    let v: bigint;
-    let from: Loc;
-    if (d.k === 'mem') {
-      addr = addressPhases(c, d);
-      v = c.m.read(addr, d.size);
-      from = { k: 'mem', addr, size: d.size };
-    } else {
-      v = source(c, d, bits).v;
-      from = gprLoc(d);
-    }
-    const { r, f } = addFlags(v, 1n, bits);
-    // inc leaves CF as it was.
-    f.c = c.m.flags.c;
-    c.role(d.tok, 'dst', 'source and destination');
-    c.title = TITLE.inc;
-    c.pseudo = '{0} = {0} + 1';
-    c.explain = `Adds 1 to ${lower(d)}. It sets the flags like an add, except that CF keeps its old value. Loops use it to move to the next element.`;
-    c.m.flagsFrom = { text: c.ins.text, kind: 'result', a: v, b: 1n, r, bits };
-    c.P({ t: 'formula', lane: 0, label: 'add one', template: '{a} + 1 = {r}' });
-    c.P({ t: 'move', from, to: { k: 'eu', lane: 0, slot: 'a' }, val: c.val(v, bits), role: 'src1' });
-    c.P({ t: 'produce', lane: 0, val: c.val(r, bits) });
-    finish(c, d.k === 'reg' ? d : null, d.k === 'mem' ? { addr: addr!, size: d.size } : null, c.val(r, bits), f);
-  },
-};
+/** `inc` and `dec` add or subtract 1. */
+function step1(kind: 'inc' | 'dec'): Handler {
+  return {
+    check: (i) => (i.ops.length === 1 && (isGpr(i.ops[0]) || (i.ops[0].k === 'mem' && i.ops[0].size <= 8)) ? null : `"${i.mnem}" needs a register or memory operand`),
+    run(c) {
+      const d = c.ins.ops[0] as RegOp | MemOp;
+      const bits = bitsOf(d);
+      let addr: bigint | null = null;
+      let v: bigint;
+      let from: Loc;
+      if (d.k === 'mem') {
+        addr = addressPhases(c, d);
+        v = c.m.read(addr, d.size);
+        from = { k: 'mem', addr, size: d.size };
+      } else {
+        v = source(c, d, bits).v;
+        from = gprLoc(d);
+      }
+      const { r, f } = kind === 'inc' ? addFlags(v, 1n, bits) : subFlags(v, 1n, bits);
+      // Neither changes CF.
+      f.c = c.m.flags.c;
+      c.role(d.tok, 'dst', 'source and destination');
+      c.title = TITLE[kind];
+      c.pseudo = `{0} = {0} ${SYM[kind]} 1`;
+      c.explain =
+        kind === 'inc'
+          ? `Adds 1 to ${lower(d)}. It sets the flags like an add, except that CF keeps its old value. Loops use it to move to the next element.`
+          : `Subtracts 1 from ${lower(d)}. It sets the flags like a subtract, except that CF keeps its old value. Loops use it to count down until ZF = 1.`;
+      c.m.flagsFrom = { text: c.ins.text, kind: 'result', a: v, b: 1n, r, bits };
+      c.P({ t: 'formula', lane: 0, label: TITLE[kind].toLowerCase(), template: `{a} ${SYM[kind]} 1 = {r}` });
+      c.P({ t: 'move', from, to: { k: 'eu', lane: 0, slot: 'a' }, val: c.val(v, bits), role: 'src1' });
+      c.P({ t: 'produce', lane: 0, val: c.val(r, bits) });
+      finish(c, d.k === 'reg' ? d : null, d.k === 'mem' ? { addr: addr!, size: d.size } : null, c.val(r, bits), f);
+    },
+  };
+}
 
 function shift(left: boolean): Handler {
   const kind: Kind = left ? 'shl' : 'shr';
   return {
-    check: (i) => (i.ops.length === 2 && isGpr(i.ops[0]) && i.ops[1].k === 'imm' && i.ops[1].v >= 0n && i.ops[1].v < 256n ? null : `"${i.mnem}" needs a register and a constant shift amount`),
+    check: (i) => (i.ops.length === 2 && isGpr(i.ops[0]) && i.ops[0].cls !== 'r8' && i.ops[1].k === 'imm' && i.ops[1].v >= 0n && i.ops[1].v < 256n ? null : `"${i.mnem}" needs a 32-bit or 64-bit register and a constant shift amount`),
     run(c) {
       const [d, s] = c.ins.ops as [RegOp, ImmOp];
       const bits = bitsOf(d);
@@ -208,8 +217,10 @@ export const aluHandlers: Record<string, Handler> = {
   cmp: binary('cmp'),
   and: binary('and'),
   test: binary('test'),
+  or: binary('or'),
   xor: binary('xor'),
-  inc,
+  inc: step1('inc'),
+  dec: step1('dec'),
   shl: shift(true),
   shr: shift(false),
 };

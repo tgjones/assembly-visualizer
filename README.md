@@ -13,8 +13,9 @@ Everything runs in the browser; the site is static and hosted on GitHub Pages.
    - **ARM64:** an AArch64 clang or GCC compiler (GCC's plain `ble`, `cmp w3, 0` and `.set .LANCHOR0,. + 0`
      spellings work too). Literal pools use `adrp` with `:lo12:`.
    - **x64:** an x86-64 clang compiler with Intel syntax and no `-march` or `-mavx` option, so that vectors stay
-     128-bit (SSE2). Only the instructions in the SumArray example and their close relatives (the other
-     conditional jumps and 128-bit moves) are supported so far; 8-bit and 16-bit operands are not.
+     128-bit (SSE2). Only the instructions in the x64 examples and their close relatives (the other
+     conditions and 128-bit moves) are supported so far. Of the 8-bit and 16-bit operands, only the low-byte
+     registers (`al`, `cl`, `r8b` ...) are.
 
    Labels (`.LBB0_3:`, `SumArray(ArrayInt*):`), comments, directives and data (`.word`, `.long`) work. Code
    addresses are made up: 4 bytes per instruction. The run starts at `main`, or at the first instruction when there

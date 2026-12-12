@@ -32,6 +32,14 @@ describe('examples/sum-array-x64 (Godbolt output)', () => {
   });
 });
 
+describe.each(['copy-add-x64', 'copy-add-vectorizable-x64'])('examples/%s (Godbolt output)', (name) => {
+  it('starts at main and returns the last item plus one', () => {
+    const { m, run } = start(readFileSync(new URL(`../../../examples/${name}/${name}.s`, import.meta.url), 'utf8'));
+    run();
+    expect(m.halted).toEqual({ ok: true, msg: 'Function returned rax = 14' });
+  });
+});
+
 describe('x64 parser', () => {
   it('reads every part of an address', () => {
     const r = parseProgram('add eax, DWORD PTR [rdi + 4*rdx - 8]');
@@ -43,9 +51,15 @@ describe('x64 parser', () => {
   });
   it.each([
     ['vpaddd ymm0, ymm1, ymm2', 'wider than 128 bits'],
-    ['mov al, 1', '8-bit and 16-bit'],
+    ['mov ax, 1', '16-bit and high-byte'],
+    ['mov ah, 1', '16-bit and high-byte'],
+    ['mov al, byte ptr [rdi]', '8-bit and 16-bit'],
+    ['mov [rdi], al', '8-bit and 16-bit'],
+    ['shl al, 1', '32-bit or 64-bit register'],
+    ['sete eax', 'needs an 8-bit register'],
+    ['mov al, 256', 'does not fit'],
     ['movl %edi, %eax', 'AT&T'],
-    ['lea rax, [rdi]', '"lea" is not supported yet'],
+    ['imul eax, ecx', '"imul" is not supported yet'],
     ['constructor eax', 'not supported yet'],
     ['jne nowhere', 'Unknown label'],
     ['add eax, rcx', 'same size'],
@@ -78,6 +92,8 @@ describe('detectIsa', () => {
   });
   it('knows x64 by its registers', () => {
     expect(detectIsa(SUM_ARRAY).id).toBe('x64');
+    expect(detectIsa(example('copy-add-x64')).id).toBe('x64');
+    expect(detectIsa(example('copy-add-vectorizable-x64')).id).toBe('x64');
     expect(detectIsa('main:\n xor eax, eax\n ret').id).toBe('x64');
   });
   it('ignores names that only look like registers', () => {

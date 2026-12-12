@@ -202,6 +202,31 @@ const lengthInputs: Input[] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 20, 27, 31
 }));
 add('SumArray of examples/sum-array-x64', sumArray, lengthInputs, FLAGS, true);
 
+// Instructions of the CopyAdd examples.
+for (const op of ['add', 'sub', 'and', 'or', 'xor', 'cmp', 'test']) {
+  add(`${op} al, cl`, `${op} al, cl`, pairInputs);
+  add(`${op} al, -128`, `${op} al, -128`, pairInputs);
+}
+for (const f of ['or rax, rcx', 'or eax, ecx', 'or eax, -31', 'dec rax', 'dec eax', 'dec al', 'inc al', 'mov dl, cl\nmov sil, -1\nmov r8b, 200', 'movsxd rdx, eax', 'lea rdx, [rax + 4*rcx - 8]', 'lea edx, [rax + rcx]', 'lea rdx, [rax]']) add(f, f, pairInputs);
+for (const c of ['e', 'ne', 'b', 'ae', 'be', 'a', 'l', 'ge', 'le', 'g', 's', 'ns', 'o', 'no']) add(`set${c}`, `set${c} al\nset${c} r9b`, flagInputs);
+for (const f of ['movsxd rcx, dword ptr [rdi]', 'dec dword ptr [rdi]']) mem(f);
+for (const f of ['psubd xmm1, xmm2', 'psubd xmm1, xmmword ptr [rdi]', 'pcmpeqd xmm0, xmm0', 'pcmpeqd xmm1, xmm2', 'pcmpeqd xmm1, xmmword ptr [rdi]']) add(f, f, vecInputs);
+
+// The functions of the CopyAdd examples, with separate and overlapping arrays (the vectorized one checks for overlap).
+for (const [name, fn] of [['copy-add-x64', 'CopyAdd'], ['copy-add-vectorizable-x64', 'CopyAddVectorizable']]) {
+  const src = readFileSync(new URL(`../../examples/${name}/${name}.s`, import.meta.url), 'utf8');
+  const body = src.slice(0, src.indexOf('.LCPI1_0:')).replace(`${fn}(ArrayInt*, ArrayInt*):`, `${fn}:`).replace(/\.LBB0_/g, 'LBB0_');
+  const inputs: Input[] = [0, 1, 3, 4, 7, 8, 9, 12, 16, 27, 33].flatMap((n) => [0x400, 0, 4, 16, 32, -4, -32].map((gap): Input => (s) => {
+    const from = layout.buf + 0x200n;
+    s.x[RSI] = from;
+    s.x[RDI] = from + BigInt(gap);
+    putLE(s.buf, 0x200, 4, BigInt(n));
+    // A destination that starts inside the source overwrites its length: keep the loop bounded.
+    for (let i = 0; i < 64; i++) putLE(s.buf, 0x204 + 4 * i, 4, BigInt(i % 7));
+  }));
+  add(`${fn} of examples/${name}`, body, inputs, FLAGS, true);
+}
+
 // A literal pool read relative to rip.
 add(
   'literal pool',

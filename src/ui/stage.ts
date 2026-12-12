@@ -205,10 +205,10 @@ export class Stage {
   private stackEl(): HTMLElement {
     const el = div('region');
     el.innerHTML = `<div class="rgh"><b>stack</b> <span class="mono">grows downwards · ${this.arch.spName} at call = ${hex(STACK.top)}</span><span>the frames of the running functions sit below that</span></div>`;
-    const lo = Number(STACK.top - STACK.base) - 0x100;
+    const lo = Number(STACK.top - STACK.base) - 0x120;
     const items: { off: number; size: number; make: () => HTMLElement }[] = [];
     const top = Number(STACK.top - STACK.base);
-    for (let o = lo; o < lo + 0x150; o += 4) {
+    for (let o = lo; o < lo + 0x170; o += 4) {
       const slot = this.arch.stackSlots.find((s) => top + s.off === o);
       const size = slot?.size ?? 4;
       const label = slot?.label ?? (o === top ? `${this.arch.spName} at call` : '');

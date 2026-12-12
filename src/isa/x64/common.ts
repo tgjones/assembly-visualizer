@@ -1,5 +1,5 @@
-import { M32, M64, type Machine } from '../../core/machine';
-import type { Effect, Loc, Operand, Val } from '../../core/types';
+import { M32, M64, mask, type Machine } from '../../core/machine';
+import type { Effect, Loc, Operand, Role, Val } from '../../core/types';
 import { ExecError, TraceBuilder, fmtImm, hex } from '../trace';
 import type { ImmOp, Instruction, MemOp, Op, RegOp } from './ast';
 
@@ -10,17 +10,24 @@ export interface Handler {
 
 export const isGpr = (o: Op | undefined): o is RegOp => !!o && o.k === 'reg' && o.cls !== 'xmm';
 export const isXmm = (o: Op | undefined): o is RegOp => !!o && o.k === 'reg' && o.cls === 'xmm';
-export const bitsOf = (o: RegOp | MemOp): number => (o.k === 'mem' ? o.size * 8 : o.cls === 'r32' ? 32 : o.cls === 'r64' ? 64 : 128);
+export const bitsOf = (o: RegOp | MemOp): number => (o.k === 'mem' ? o.size * 8 : o.cls === 'r8' ? 8 : o.cls === 'r32' ? 32 : o.cls === 'r64' ? 64 : 128);
 export const lower = (o: Op): string => o.text.toLowerCase();
 
 export function readGpr(m: Machine, r: RegOp): bigint {
-  return r.cls === 'r32' ? m.X[r.n] & M32 : m.X[r.n];
+  return m.X[r.n] & mask(bitsOf(r));
 }
-/** A 32-bit write clears the upper half of the register. */
+/** A 32-bit write clears the upper half of the register; an 8-bit write leaves the other 56 bits alone. */
 export function writeGpr(m: Machine, r: RegOp, v: bigint): void {
-  m.X[r.n] = v & (r.cls === 'r32' ? M32 : M64);
+  const kept = r.cls === 'r8' ? m.X[r.n] & ~0xffn : 0n;
+  m.X[r.n] = kept | (v & mask(bitsOf(r)));
 }
 export const gprLoc = (r: RegOp): Loc => ({ k: 'reg', n: r.n, w: r.cls === 'r32' });
+
+/** Writes `val` to a register and returns the effect that carries it there. After an 8-bit write the whole register is shown. */
+export function toRegister(c: Ctx, r: RegOp, from: Loc, val: Val, role: Role): Effect {
+  writeGpr(c.m, r, val.raw);
+  return { t: 'move', from, to: gprLoc(r), val: r.cls === 'r8' ? c.val(c.m.X[r.n], 64) : val, role };
+}
 
 export class Ctx extends TraceBuilder {
   constructor(
@@ -99,6 +106,9 @@ export function source(c: Ctx, o: RegOp | ImmOp | MemOp, bits: number): Source {
 }
 
 /** Whether a constant can be encoded for an operation of `bits` bits (64-bit instructions sign-extend 32 bits). */
-export const immFits = (v: bigint, bits: number): boolean => v >= -(1n << 31n) && v < 1n << (bits === 32 ? 32n : 31n);
+export const immFits = (v: bigint, bits: number): boolean => {
+  if (bits === 64) return v >= -(1n << 31n) && v < 1n << 31n;
+  return v >= -(1n << BigInt(bits - 1)) && v < 1n << BigInt(bits);
+};
 
 export { M32, M64 };
