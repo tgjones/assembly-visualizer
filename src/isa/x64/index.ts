@@ -41,6 +41,7 @@ export const x64: Isa = {
   ],
   pcName: 'rip',
   spName: 'rsp',
+  spReg: RSP,
   regNotes: { x: '64-bit · rax = all 64 bits, eax = low 32', v: '128-bit · lane 0 on the left' },
   arrLabel: (arr) => ({ '16b': '16 × 8', '8h': '8 × 16', '2d': '2 × 64', '4f': '4 × float', '2f': '2 × double' })[arr] ?? '4 × 32',
   // The return address that the caller's `call` pushed.

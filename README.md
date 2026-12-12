@@ -25,8 +25,8 @@ Everything runs in the browser; the site is static and hosted on GitHub Pages.
    section directives, as with Godbolt's "Directives" filter, all data can be written. Code addresses are made up:
    4 bytes per instruction. The run starts at `main`, or at the first instruction when there is no `main`; `bl` or
    `call` really calls a function in the pasted code and `ret` returns. Calls to functions that are not in the code
-   (`printf`, `malloc`, ...) are not simulated and stop the run. Of the stack, the memory panel shows the top part only,
-   and it shows memory as integers, floating-point data too. Errors are marked in the editor. The examples are in
+   (`printf`, `malloc`, ...) are not simulated and stop the run. In the memory panel the stack starts with its top part
+   and extends downwards as the program uses more of it; memory is shown as integers, floating-point data too. Errors are marked in the editor. The examples are in
    [`examples/`](examples); the picker in the header switches between them, and `sum-array` is the default.
 2. **Step** (→), **Back** (←), **Run** (Space), **Reset** (R), and the speed menu. **Share** copies a link that
    contains the program. Links made before the Godbolt format show a parse error: the old

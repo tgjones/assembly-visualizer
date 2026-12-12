@@ -49,6 +49,7 @@ export const arm64: Isa = {
   ],
   pcName: 'pc',
   spName: 'sp',
+  spReg: 31,
   regNotes: { x: '64-bit · x = all 64 bits, w = low 32', v: '128-bit · lane 0 on the left' },
   arrLabel: (arr) => ({ '4f': '.4s float', '2f': '.2d float' })[arr] ?? `.${arr}`,
   stackSlots: [],

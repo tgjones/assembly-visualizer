@@ -13,6 +13,8 @@ export interface Arch {
   flags: { key: keyof Flags; name: string; meaning: string }[];
   pcName: string;
   spName: string;
+  /** The number of the stack pointer among the general registers; 31 is the machine's own `sp`. */
+  spReg: number;
   /** What the headings of the register groups say about them. */
   regNotes: { x: string; v: string };
   /** How a vector register's lane arrangement ("4s", "2d") is written. */

@@ -94,6 +94,7 @@ export class Choreographer {
       const val = e.t === 'move' || e.t === 'produce' ? e.val : null;
       if (slot && val) stage.slotChars.set(slot, Math.max(stage.slotChars.get(slot) ?? 0, fmtVal(val).length));
     }
+    stage.revealAccess(trace);
     const multi = multiLane(trace.phases);
     if (lead && phaseMs > 0) await this.sleep(phaseMs * LEAD);
     for (const [p, phase] of trace.phases.entries()) {
@@ -186,9 +187,8 @@ export class Choreographer {
     const src = stage.hostFor(e.from, this.hooks.imm);
     const clone = mkVal(fmtVal(e.val), e.role);
     const isSlot = e.to.k === 'eu';
-    // A chip that is not kept where it lands. Memory outside the panel's window has no cell, only the panel itself.
-    const unseen = e.to.k === 'mem' && !stage.cellFor(e.to.addr);
-    const sticky = e.to.k === 'flags' || e.to.k === 'pc' || unseen;
+    // A chip that is not kept where it lands.
+    const sticky = e.to.k === 'flags' || e.to.k === 'pc';
 
     const land = (): void => {
       clone.classList.remove('flying');

@@ -54,6 +54,11 @@ export class Stage {
   private data: Region[] = [];
   private rows = new Map<string, HTMLElement>();
   private tags = new Map<string, HTMLElement>();
+  /** The cell each visible pointer tag points at. */
+  private tagged = new Map<string, Cell>();
+  private stack!: HTMLElement;
+  /** Offset in the stack region of the deepest slot shown. */
+  private stackLo = 0;
 
   constructor(
     public els: { sregs: HTMLElement; vregs: HTMLElement; memin: HTMLElement; tags: HTMLElement; eulanes: HTMLElement; eulabel: HTMLElement; minimap: HTMLElement; mem: HTMLElement },
@@ -66,6 +71,7 @@ export class Stage {
     this.hosts.clear();
     this.rows.clear();
     this.tags.clear();
+    this.tagged.clear();
     this.cells = [];
     const { sregs, vregs } = this.els;
     sregs.innerHTML = '';
@@ -203,10 +209,19 @@ export class Stage {
   private stackEl(): HTMLElement {
     const el = div('region');
     el.innerHTML = `<div class="rgh"><b>stack</b> <span class="mono">grows downwards · ${this.arch.spName} at call = ${hex(STACK.top)}</span><span>the frames of the running functions sit below that</span></div>`;
-    const lo = Number(STACK.top - STACK.base) - 0x120;
+    const top = Number(STACK.top - STACK.base);
+    // To start with, enough for a small frame; `reveal` adds what the program goes on to use.
+    this.stackLo = top - 0x120;
+    for (const r of this.stackRows(this.stackLo, top + 0x50)) el.appendChild(r);
+    this.stack = el;
+    return el;
+  }
+
+  /** Rows for the stack from offset `from` up to `to`, both multiples of 16. */
+  private stackRows(from: number, to: number): HTMLElement[] {
     const items: { off: number; size: number; make: () => HTMLElement }[] = [];
     const top = Number(STACK.top - STACK.base);
-    for (let o = lo; o < lo + 0x170; o += 4) {
+    for (let o = from; o < to; o += 4) {
       const slot = this.arch.stackSlots.find((s) => top + s.off === o);
       const size = slot?.size ?? 4;
       const label = slot?.label ?? (o === top ? `${this.arch.spName} at call` : '');
@@ -214,8 +229,17 @@ export class Stage {
       items.push({ off, size, make: () => this.cell(STACK.base + BigInt(off), size, slot ? 'ptr' : 'int', true, label, '') });
       o += size - 4;
     }
-    for (const r of this.rowsOf(STACK.base, lo, items)) el.appendChild(r);
-    return el;
+    return this.rowsOf(STACK.base, from, items);
+  }
+
+  /** Extends the stack view down to `addr`, when that is a stack address below what is shown. It never shrinks again until the next `build`. */
+  private reveal(addr: bigint): void {
+    if (addr < STACK.base || addr >= STACK.base + BigInt(this.stackLo)) return;
+    const lo = Math.floor(Number(addr - STACK.base) / 16) * 16;
+    const first = this.stack.querySelector('.mrow');
+    for (const r of this.stackRows(lo, this.stackLo)) this.stack.insertBefore(r, first);
+    this.stackLo = lo;
+    this.placeTags();
   }
 
   private buildMinimap(): void {
@@ -230,6 +254,11 @@ export class Stage {
       `<div class="mmh"><b>All registers.</b> This code uses ${this.ws.x.length} general and ${this.ws.v.length} vector registers; only those are shown above. Squares light up when the current instruction uses them.</div>` +
       row('x') +
       row('v');
+  }
+
+  /** Makes sure the memory `trace` accesses has cells, so values can fly to and from them. */
+  revealAccess(trace: Trace): void {
+    if (trace.mem) this.reveal(trace.mem.addr);
   }
 
   cellFor(addr: bigint): Cell | null {
@@ -336,6 +365,7 @@ export class Stage {
 
   /** Makes everything shown agree with the machine (executed at the end of every step, so animations can never leave a wrong value). */
   reconcile(m: Machine): void {
+    this.reveal(this.arch.spReg === 31 ? m.sp : m.X[this.arch.spReg]);
     for (const n of this.ws.x) this.setReg(n, m);
     for (const n of this.ws.v) {
       this.bytes[n] = m.V[n].slice();
@@ -355,16 +385,20 @@ export class Stage {
   }
 
   updateTags(m: Machine): void {
-    const want = new Map<string, Cell>();
+    this.tagged.clear();
     for (const n of this.ws.x) {
       const raw = n === 31 ? m.sp : m.X[n];
       const c = this.cells.find((x) => x.addr === raw);
-      if (c) want.set(this.arch.regName('x', n), c);
+      if (c) this.tagged.set(this.arch.regName('x', n), c);
     }
+    this.placeTags();
+  }
+
+  private placeTags(): void {
     const tagsEl = this.els.tags;
     const base = this.els.memin.getBoundingClientRect();
     const perCell = new Map<Cell, number>();
-    for (const [name, c] of want) {
+    for (const [name, c] of this.tagged) {
       let t = this.tags.get(name);
       if (!t || !t.isConnected) {
         t = div('ptag hide', `${name} ▸`);
@@ -377,7 +411,7 @@ export class Stage {
       t.style.transform = `translate(${r.left - base.left + k * 34}px, ${r.top - base.top - 9}px)`;
       t.classList.remove('hide');
     }
-    for (const [name, t] of this.tags) if (!want.has(name)) t.classList.add('hide');
+    for (const [name, t] of this.tags) if (!this.tagged.has(name)) t.classList.add('hide');
   }
 
   // ---------- highlighting ----------
@@ -407,6 +441,7 @@ export class Stage {
     };
     trace.operands.forEach(mark);
     if (trace.mem) {
+      this.revealAccess(trace);
       // One dashed box around the whole access (one per memory row it touches), not one per cell.
       const end = trace.mem.addr + BigInt(trace.mem.size);
       const rows = new Map<Element, HTMLElement[]>();

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { laneShape } from '../core/lanes';
-import { STACK } from '../core/start';
 import { detectIsa } from '../isa/detect';
 import { testCases } from '../isa/testcases';
 import { emptySlots, makeStage, snapshot } from './testing';
@@ -18,12 +17,6 @@ function sameValue(a: string, b: string, bits: number): boolean {
   if (x === null || y === null) return false;
   // A 32-bit register result flies signed (`-17`); the whole register then reads unsigned.
   return BigInt.asUintN(bits, x) === BigInt.asUintN(bits, y) || (x < 0n && BigInt.asUintN(32, x) === y);
-}
-
-/** The memory panel shows a fixed part of the stack; the deeper locals of a large frame have no cell to fly to. */
-function belowStackWindow(move: string): boolean {
-  const loc = JSON.parse(move) as { k: string; addr?: string };
-  return loc.k === 'mem' && BigInt(loc.addr!) >= STACK.base && BigInt(loc.addr!) < STACK.top - 0x120n;
 }
 
 /** Plays each instruction of a test program once, the first time the run reaches it. */
@@ -52,7 +45,7 @@ async function play(src: string): Promise<string[]> {
     const seen = unresolved.length;
     await choreo.play(trace, m, 0);
     const at = `${before.pc.toString(16)} ${trace.title}`;
-    for (const u of unresolved.slice(seen)) if (!belowStackWindow(u)) problems.push(`${at}: no place for ${u}`);
+    for (const u of unresolved.slice(seen)) problems.push(`${at}: no place for ${u}`);
     if (emptySlots()) problems.push(`${at}: an empty slot`);
     if (stage.els.memin.querySelector(':scope > .val')) problems.push(`${at}: a value left lying in the memory panel`);
     // Memory is left out: its cells are words, so a narrower or wider store looks different while it flies.
