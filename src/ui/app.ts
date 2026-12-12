@@ -12,7 +12,6 @@ import { Stage } from './stage';
 import { renderMore, renderStrip } from './strip';
 import './style.css';
 
-const isa: Isa = arm64;
 const SPEEDS = [{ l: '0.5×', f: 0.5 }, { l: '1×', f: 1 }, { l: '2×', f: 2 }, { l: '4×', f: 4 }, { l: 'instant', f: 0 }];
 const BASE_MS = 700;
 const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -43,6 +42,7 @@ function openMore(html: string): void {
 export async function startApp(root: HTMLElement): Promise<void> {
   const shared = await decodeShare(location.hash);
   let code = shared?.code ?? DEFAULT_CODE;
+  const isa: Isa = arm64;
 
   root.innerHTML = `
   <header>
@@ -64,8 +64,8 @@ export async function startApp(root: HTMLElement): Promise<void> {
       <div id="strip"></div>
       <div id="eu"><div class="al"><b>Execution unit</b><span id="eulabel">idle</span></div><div id="eulanes"></div></div>
       <div id="regs">
-        <div><div class="ghead">General registers <span>64-bit · x = all 64 bits, w = low 32</span></div><div id="sregs"></div></div>
-        <div><div class="ghead">Vector registers <span>128-bit · lane 0 on the left</span></div><div id="vregs"></div></div>
+        <div><div class="ghead">General registers <span id="xnote"></span></div><div id="sregs"></div></div>
+        <div><div class="ghead">Vector registers <span id="vnote"></span></div><div id="vregs"></div></div>
       </div>
       <div id="minimap"></div>
     </section>
@@ -75,7 +75,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const $ = <T extends HTMLElement>(id: string): T => root.querySelector<T>('#' + id)!;
 
   const stage = new Stage({ sregs: $('sregs'), vregs: $('vregs'), memin: $('memin'), tags: $('memin'), eulanes: $('eulanes'), eulabel: $('eulabel'), minimap: $('minimap'), mem: $('mem') });
-  const editor = new CodeEditor($('editor'), code, (t) => { code = t; syncExample(); scheduleReload(); });
+  const editor = new CodeEditor($('editor'), isa, code, (t) => { code = t; syncExample(); scheduleReload(); });
   editor.onRunTo = (pc) => void runTo(pc);
   const choreo = new Choreographer(stage, $('overlay'), {
     imm: (tok) => $('strip').querySelector<HTMLElement>(`.tok[data-tok="${tok}"]`),
@@ -95,7 +95,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   // With reduced motion, values appear in place (no flights); the colored highlights still show what changed.
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const phaseMs = (): number => (SPEEDS[speed].f && !reduced.matches ? BASE_MS / SPEEDS[speed].f : 0);
-  const label = (v: bigint): string | null => labelPointer(v);
+  const label = (v: bigint): string | null => labelPointer(v, isa.spName);
 
   /**
    * Shows the instruction that has just run, with the next one previewed, so the strip, the highlights and the execution unit
@@ -151,7 +151,10 @@ export async function startApp(root: HTMLElement): Promise<void> {
     busy = false;
     const parsed = isa.parse(code);
     const errors: ParseError[] = parsed.errors;
+    editor.setIsa(isa);
     editor.te.setErrors(errors);
+    $('xnote').textContent = isa.regNotes.x;
+    $('vnote').textContent = isa.regNotes.v;
     editor.setProgram(parsed.lines);
     editor.setReadOnly(false);
     program = parsed.program;
@@ -163,14 +166,14 @@ export async function startApp(root: HTMLElement): Promise<void> {
       $('strip').className = '';
       $('strip').innerHTML = `<div class="errbox">${n ? `Code: line ${errors[0].line + 1}: ${esc(errors[0].message)}${n > 1 ? ` (and ${n - 1} more)` : ''}` : 'Paste some ARM64 assembly in the code pane.'}</div>`;
       for (const id of ['step', 'run', 'back']) ($(id) as HTMLButtonElement).disabled = true;
-      stage.build({ x: [], v: [] }, isa.abiRole);
+      stage.build(isa, { x: [], v: [] });
       stage.clearEU();
       return;
     }
     machine = newMachine();
     isa.prepare(machine, program);
     history = new History(machine);
-    stage.build(isa.workingSet(program), isa.abiRole, machine.regions.filter((r) => r.readonly));
+    stage.build(isa, isa.workingSet(program), machine.regions.filter((r) => r.readonly));
     stage.clearEU();
     stage.reconcile(machine);
     computeNext();

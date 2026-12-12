@@ -22,7 +22,7 @@ function makeStage(): { stage: Stage; choreo: Choreographer; unresolved: string[
   const parsed = arm64.parse(ASM);
   const m = newMachine();
   arm64.prepare(m, parsed.program);
-  stage.build(arm64.workingSet(parsed.program), arm64.abiRole, m.regions.filter((r) => r.readonly));
+  stage.build(arm64, arm64.workingSet(parsed.program), m.regions.filter((r) => r.readonly));
   stage.clearEU();
   stage.reconcile(m);
   const unresolved: string[] = [];

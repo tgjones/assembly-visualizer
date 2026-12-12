@@ -5,7 +5,8 @@ import { parseProgram } from './parser';
 import { abiRole } from './registers';
 import { step } from './semantics';
 import { ExecError } from './common';
-import { MemoryError } from '../../core/machine';
+import { MemoryError, RETURN_SENTINEL } from '../../core/machine';
+import { STACK } from '../../core/start';
 
 export { parseProgram } from './parser';
 export { step } from './semantics';
@@ -34,11 +35,30 @@ function workingSet(program: Program): { x: number[]; v: number[] } {
 }
 
 export const arm64: Isa = {
+  id: 'arm64',
   name: 'ARM64',
+  regName: (kind, n) => (kind === 'x' && n === 31 ? 'sp' : `${kind}${n}`),
+  allRegs: { x: [...Array(32).keys()], v: [...Array(32).keys()] },
+  flagsName: 'NZCV',
+  flags: [
+    { key: 'n', name: 'N', meaning: 'negative' },
+    { key: 'z', name: 'Z', meaning: 'zero' },
+    { key: 'c', name: 'C', meaning: 'carry' },
+    { key: 'v', name: 'V', meaning: 'overflow' },
+  ],
+  pcName: 'pc',
+  spName: 'sp',
+  regNotes: { x: '64-bit · x = all 64 bits, w = low 32', v: '128-bit · lane 0 on the left' },
+  arrLabel: (arr) => `.${arr}`,
+  stackSlots: [],
+  syntax: { comment: /(;|\/\/).*$/, register: /\b(sp|wsp|xzr|wzr|[xwqvsd]\d+)(\.\w+)?(\[\d+\])?\b/ },
   parse: (src) => parseProgram(src),
   prepare(m, program) {
     const p = program as Program;
     m.pc = p.entry;
+    m.sp = STACK.top;
+    m.X[29] = STACK.callerFrame;
+    m.X[30] = RETURN_SENTINEL;
     if (!p.data) return;
     const marks: Record<number, string> = {};
     for (const [name, l] of p.labels) if (l.kind === 'data') marks[l.addr] = name;

@@ -88,7 +88,7 @@ export class Ctx {
       const r = this.roles.get(i);
       const op = this.ins.ops.find((o) => o.tok === i || (o.k === 'mem' && o.postTok === i));
       let reg: Operand['reg'];
-      if (op && op.k === 'reg' && !op.zr) reg = { kind: 'x' === op.cls || 'w' === op.cls ? 'x' : 'v', n: op.n };
+      if (op && op.k === 'reg' && !op.zr) reg = { kind: 'x' === op.cls || 'w' === op.cls ? 'x' : 'v', n: op.n, bits: regBits(op) };
       else if (op && op.k === 'mem') reg = { kind: 'x', n: op.base.n };
       return { text, role: r?.role ?? null, label: r?.label ?? '', reg };
     });

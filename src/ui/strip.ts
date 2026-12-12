@@ -29,7 +29,7 @@ function regText(m: Machine, op: Operand, label: StripView['label']): string {
     return `[${parts.join(', ')}]`;
   }
   const raw = op.reg.n === 31 ? m.sp : m.X[op.reg.n];
-  if (/^w\d/i.test(op.text)) return BigInt.asIntN(32, raw & 0xffffffffn).toString();
+  if (op.reg.bits === 32) return BigInt.asIntN(32, raw & 0xffffffffn).toString();
   return regTexts(raw, m.isPointer(raw), label(raw)).main;
 }
 

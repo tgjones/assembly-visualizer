@@ -1,5 +1,6 @@
 import { getLE, type Machine, type Region } from '../core/machine';
-import type { Loc, Operand, Role, Trace } from '../core/types';
+import type { Flags, Loc, Operand, Role, Trace } from '../core/types';
+import type { Arch } from '../isa/types';
 import { STACK, labelPointer } from '../core/start';
 import { hex, regTexts } from './format';
 
@@ -47,7 +48,7 @@ export class Stage {
   arr: string[] = Array<string>(32).fill('4s');
   cells: Cell[] = [];
   ws = { x: [] as number[], v: [] as number[] };
-  private abi: (k: 'x' | 'v', n: number) => string = () => '';
+  private arch!: Arch;
   /** Read-only regions that come with the program (literal pools). */
   private data: Region[] = [];
   private rows = new Map<string, HTMLElement>();
@@ -57,10 +58,10 @@ export class Stage {
     public els: { sregs: HTMLElement; vregs: HTMLElement; memin: HTMLElement; tags: HTMLElement; eulanes: HTMLElement; eulabel: HTMLElement; minimap: HTMLElement; mem: HTMLElement },
   ) {}
 
-  build(ws: { x: number[]; v: number[] }, abi: (k: 'x' | 'v', n: number) => string, data: Region[] = []): void {
+  build(arch: Arch, ws: { x: number[]; v: number[] }, data: Region[] = []): void {
+    this.arch = arch;
     this.ws = ws;
     this.data = data;
-    this.abi = abi;
     this.hosts.clear();
     this.rows.clear();
     this.tags.clear();
@@ -69,10 +70,10 @@ export class Stage {
     sregs.innerHTML = '';
     vregs.innerHTML = '';
     for (const n of ws.x) {
-      const name = n === 31 ? 'sp' : `x${n}`;
+      const name = arch.regName('x', n);
       const row = div('reg');
       row.dataset.reg = name;
-      row.title = `${name}: ${abi('x', n)}`;
+      row.title = `${name}: ${arch.abiRole('x', n)}`;
       row.innerHTML = `<span class="rn">${name}</span><span class="rv host"></span><span class="rs"></span><span class="badges"></span>`;
       sregs.appendChild(row);
       this.rows.set(`x${n}`, row);
@@ -80,19 +81,19 @@ export class Stage {
     }
     const fl = div('reg');
     fl.id = 'flagsreg';
-    fl.innerHTML = `<span class="rn">NZCV</span><div class="flags host">${['N', 'Z', 'C', 'V'].map((f, i) => `<b data-f="${f}">${f}<small>${['negative', 'zero', 'carry', 'overflow'][i]}</small></b>`).join('')}</div><span class="badges"></span>`;
+    fl.innerHTML = `<span class="rn">${arch.flagsName}</span><div class="flags host">${arch.flags.map((f) => `<b data-f="${f.key}">${f.name}<small>${f.meaning}</small></b>`).join('')}</div><span class="badges"></span>`;
     sregs.appendChild(fl);
     this.hosts.set('flags', fl.querySelector('.flags')!);
     this.rows.set('flags', fl);
     const pc = div('reg');
     pc.id = 'pcreg';
-    pc.innerHTML = `<span class="rn">pc</span><span class="rv host"></span><span class="rs">address of the next instruction</span>`;
+    pc.innerHTML = `<span class="rn">${arch.pcName}</span><span class="rv host"></span><span class="rs">address of the next instruction</span>`;
     sregs.appendChild(pc);
     this.hosts.set('pc', pc.querySelector('.rv')!);
     for (const n of ws.v) {
       const row = div('vreg');
       row.dataset.reg = `v${n}`;
-      row.innerHTML = `<div class="vh"><span class="rn">v${n}</span><span class="arr"></span><span class="badges"></span></div><div class="lanes"></div>`;
+      row.innerHTML = `<div class="vh"><span class="rn">${arch.regName('v', n)}</span><span class="arr"></span><span class="badges"></span></div><div class="lanes"></div>`;
       vregs.appendChild(row);
       this.rows.set(`v${n}`, row);
       this.arr[n] = '4s';
@@ -115,7 +116,7 @@ export class Stage {
     lanes.innerHTML = '';
     const { n, bits } = this.lanesOf(v);
     const arrEl = row.querySelector('.arr')!;
-    arrEl.textContent = `.${this.arr[v]}`;
+    arrEl.textContent = this.arch.arrLabel(this.arr[v]);
     arrEl.setAttribute('title', `${n} lanes × ${bits}-bit`);
     for (let i = 0; i < n; i++) {
       const lane = div('lane', `<span class="li">${i}</span><span class="lv host"></span>`);
@@ -203,24 +204,33 @@ export class Stage {
 
   private stackEl(): HTMLElement {
     const el = div('region');
-    el.innerHTML = `<div class="rgh"><b>stack</b> <span class="mono">grows downwards · sp at call = ${hex(STACK.top)}</span><span>the frames of the running functions sit below that</span></div>`;
+    el.innerHTML = `<div class="rgh"><b>stack</b> <span class="mono">grows downwards · ${this.arch.spName} at call = ${hex(STACK.top)}</span><span>the frames of the running functions sit below that</span></div>`;
     const lo = Number(STACK.top - STACK.base) - 0x100;
     const items: { off: number; size: number; make: () => HTMLElement }[] = [];
+    const top = Number(STACK.top - STACK.base);
     for (let o = lo; o < lo + 0x150; o += 4) {
-      items.push({ off: o, size: 4, make: () => this.cell(STACK.base + BigInt(o), 4, 'int', true, o === Number(STACK.top - STACK.base) ? 'sp at call' : '', '') });
+      const slot = this.arch.stackSlots.find((s) => top + s.off === o);
+      const size = slot?.size ?? 4;
+      const label = slot?.label ?? (o === top ? `${this.arch.spName} at call` : '');
+      items.push({ off: o, size, make: () => this.cell(STACK.base + BigInt(o), size, slot ? 'ptr' : 'int', true, label, '') });
+      o += size - 4;
     }
     for (const r of this.rowsOf(STACK.base, lo, items)) el.appendChild(r);
     return el;
   }
 
   private buildMinimap(): void {
-    const X = [...Array(31).keys()].map((n) => `x${n}`).concat('sp');
-    const V = [...Array(32).keys()].map((n) => `v${n}`);
-    const used = (set: number[], r: string): boolean => set.includes(r === 'sp' ? 31 : +r.slice(1));
+    const row = (kind: 'x' | 'v'): string =>
+      `<div class="mmrow"><span>${kind === 'x' ? 'x' : 'v'}</span>${this.arch.allRegs[kind]
+        .map((n) => {
+          const name = this.arch.regName(kind, n);
+          return `<i data-mm="${kind}${n}" class="${this.ws[kind].includes(n) ? 'ws' : ''}" title="${name}">${name.replace(/^(xmm|x|v)(?=\d)/, '')}</i>`;
+        })
+        .join('')}</div>`;
     this.els.minimap.innerHTML =
       `<div class="mmh"><b>All registers.</b> This code uses ${this.ws.x.length} general and ${this.ws.v.length} vector registers; only those are shown above. Squares light up when the current instruction uses them.</div>` +
-      `<div class="mmrow"><span>x</span>${X.map((r) => `<i data-mm="${r}" class="${used(this.ws.x, r) ? 'ws' : ''}" title="${r}">${r === 'sp' ? 'sp' : r.slice(1)}</i>`).join('')}</div>` +
-      `<div class="mmrow"><span>v</span>${V.map((r) => `<i data-mm="${r}" class="${used(this.ws.v, r) ? 'ws' : ''}" title="${r}">${r.slice(1)}</i>`).join('')}</div>`;
+      row('x') +
+      row('v');
   }
 
   cellFor(addr: bigint): Cell | null {
@@ -288,7 +298,7 @@ export class Stage {
 
   // ---------- state ----------
   private pointerLabel = (v: bigint): string | null => {
-    const l = labelPointer(v);
+    const l = labelPointer(v, this.arch.spName);
     if (l) return l;
     for (const r of this.data) {
       if (v < r.base || v > r.base + BigInt(r.bytes.length)) continue;
@@ -305,12 +315,12 @@ export class Stage {
     const raw = n === 31 ? m.sp : m.X[n];
     const t = regTexts(raw, m.isPointer(raw), this.pointerLabel(raw));
     setHostText(this.hosts.get(`r:${n}`)!, t.main);
-    row.querySelector('.rs')!.innerHTML = t.sub ? (t.ptr ? `<span class="pl">${esc(t.sub)}</span>` : esc(t.sub)) : `<span title="role">${esc(this.abi('x', n))}</span>`;
+    row.querySelector('.rs')!.innerHTML = t.sub ? (t.ptr ? `<span class="pl">${esc(t.sub)}</span>` : esc(t.sub)) : `<span title="role">${esc(this.arch.abiRole('x', n))}</span>`;
   }
 
-  setFlags(f: { n: number; z: number; c: number; v: number }): void {
+  setFlags(f: Flags): void {
     const host = this.hosts.get('flags');
-    host?.querySelectorAll('b').forEach((b) => b.classList.toggle('one', f[b.dataset.f!.toLowerCase() as 'n'] === 1));
+    host?.querySelectorAll('b').forEach((b) => b.classList.toggle('one', f[b.dataset.f as keyof Flags] === 1));
   }
 
   cellText(c: Cell, m: Machine): string {
@@ -355,7 +365,7 @@ export class Stage {
     for (const n of this.ws.x) {
       const raw = n === 31 ? m.sp : m.X[n];
       const c = this.cells.find((x) => x.addr === raw);
-      if (c) want.set(n === 31 ? 'sp' : `x${n}`, c);
+      if (c) want.set(this.arch.regName('x', n), c);
     }
     const tagsEl = this.els.tags;
     const base = this.els.memin.getBoundingClientRect();
@@ -395,7 +405,7 @@ export class Stage {
         row.style.setProperty('--c', c);
         row.querySelector('.badges')!.insertAdjacentHTML('beforeend', `<span class="badge" style="--c:${c}">${ROLE_NAME[op.role]}</span>`);
       }
-      const mm = this.els.minimap.querySelector<HTMLElement>(`[data-mm="${op.reg.n === 31 && op.reg.kind === 'x' ? 'sp' : key}"]`);
+      const mm = this.els.minimap.querySelector<HTMLElement>(`[data-mm="${key}"]`);
       if (mm) {
         mm.classList.add('act');
         mm.style.setProperty('--c', c);

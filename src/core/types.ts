@@ -10,7 +10,7 @@ export interface Val {
   text?: string;
 }
 
-/** Where a value lives or flies to. `n` is 0..30 for x0..x30 and 31 for sp. */
+/** Where a value lives or flies to. `n` is the ISA's register number (ARM64: 31 is sp). */
 export type Loc =
   | { k: 'reg'; n: number; w?: boolean }
   | { k: 'lane'; v: number; i: number; bits: number }
@@ -52,7 +52,7 @@ export interface Operand {
   role: Role | null;
   label: string;
   /** Live value chip: shown under the token before ("now") and after the step. */
-  reg?: { kind: 'x' | 'v'; n: number };
+  reg?: { kind: 'x' | 'v'; n: number; bits?: number };
 }
 
 export interface Trace {

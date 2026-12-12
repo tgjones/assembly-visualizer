@@ -9,7 +9,6 @@ export interface ChoreoHooks {
 }
 
 type Move = Extract<Effect, { t: 'move' }>;
-const FLAG_RE = /N(\d) Z(\d) C(\d) V(\d)/;
 /** Length of the lead-in, in phases. */
 const LEAD = 0.8;
 
@@ -174,8 +173,8 @@ export class Choreographer {
         clone.remove();
         if (e.to.k === 'pc') setHostText(dst, fmtVal({ ...e.val, kind: 'ptr' }));
         if (e.to.k === 'flags') {
-          const m = e.val.text?.match(FLAG_RE);
-          if (m) stage.setFlags({ n: +m[1], z: +m[2], c: +m[3], v: +m[4] });
+          const bit = (i: number): number => Number((e.val.raw >> BigInt(i)) & 1n);
+          stage.setFlags({ n: bit(3), z: bit(2), c: bit(1), v: bit(0) });
         }
         return;
       }

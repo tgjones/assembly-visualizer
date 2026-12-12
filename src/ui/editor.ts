@@ -8,27 +8,37 @@ import 'monaco-editor/editor/contrib/indentation/browser/indentation.js';
 import 'monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import type { ParseError, ProgramLine } from '../core/types';
+import type { Isa } from '../isa/types';
 
 (self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
   getWorker: () => new EditorWorker(),
 };
 
-monaco.languages.register({ id: 'arm64asm' });
-monaco.languages.setMonarchTokensProvider('arm64asm', {
-  tokenizer: {
-    root: [
-      [/(;|\/\/).*$/, 'comment'],
-      [/^\s*[^\s;]+:(?=\s|$)/, 'type.identifier'],
-      [/^\s*\.[A-Za-z]+.*$/, 'comment'],
-      [/\b[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)?(?=\s|$)/, { cases: { '@default': 'keyword' } }],
-      [/\b(sp|wsp|xzr|wzr|[xwqvsd]\d+)(\.\w+)?(\[\d+\])?\b/, 'variable'],
-      [/#-?(0x[0-9a-fA-F]+|\d+)/, 'number'],
-      [/\b0x[0-9a-fA-F]+\b/, 'number.hex'],
-      [/[A-Za-z_][\w.$]*/, 'identifier'],
-    ],
-  },
-  ignoreCase: false,
-});
+const registered = new Set<string>();
+
+/** The editor language that colours an ISA's assembly, registered on first use. */
+function languageFor(isa: Isa): string {
+  const id = `asm-${isa.id}`;
+  if (registered.has(id)) return id;
+  registered.add(id);
+  monaco.languages.register({ id });
+  monaco.languages.setMonarchTokensProvider(id, {
+    tokenizer: {
+      root: [
+        [isa.syntax.comment, 'comment'],
+        [/^\s*[^\s;#]+:(?=\s|$)/, 'type.identifier'],
+        [/^\s*\.[A-Za-z]+.*$/, 'comment'],
+        [/^\s*[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)?(?=\s|$)/, 'keyword'],
+        [isa.syntax.register, 'variable'],
+        [/#?-?\b(0x[0-9a-fA-F]+)\b/, 'number.hex'],
+        [/#-?\d+|\b\d+\b/, 'number'],
+        [/[A-Za-z_][\w.$]*/, 'identifier'],
+      ],
+    },
+    ignoreCase: false,
+  });
+  return id;
+}
 monaco.editor.defineTheme('viz-dark', {
   base: 'vs-dark',
   inherit: true,
@@ -124,7 +134,7 @@ export function createTextEditor(
       editor.setValue(t);
       silent = false;
     },
-    setErrors: (e) => monaco.editor.setModelMarkers(model, language, toMarkers(e)),
+    setErrors: (e) => monaco.editor.setModelMarkers(model, 'asm', toMarkers(e)),
   };
 }
 
@@ -142,11 +152,11 @@ export class CodeEditor {
   /** Called with the pc of the instruction whose "run to here" button was clicked. */
   onRunTo: ((pc: number) => void) | null = null;
 
-  constructor(host: HTMLElement, text: string, onChange: (t: string) => void) {
+  constructor(host: HTMLElement, isa: Isa, text: string, onChange: (t: string) => void) {
     document.head.appendChild(this.style);
     this.te = createTextEditor(
       host,
-      'arm64asm',
+      languageFor(isa),
       text,
       {
         lineNumbers: 'off',
@@ -188,6 +198,10 @@ export class CodeEditor {
       const pc = pcAt(e.target.position.lineNumber);
       if (pc !== null) this.onRunTo?.(pc);
     });
+  }
+
+  setIsa(isa: Isa): void {
+    monaco.editor.setModelLanguage(this.te.editor.getModel()!, languageFor(isa));
   }
 
   setProgram(lines: ProgramLine[]): void {

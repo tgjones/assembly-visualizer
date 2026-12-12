@@ -4,23 +4,20 @@ export const STACK = { base: 0xe000n, size: 0x1050, top: 0xf000n, callerFrame: 0
 
 const hex = (v: bigint): string => '0x' + v.toString(16);
 
-/** A machine with an empty stack, a caller's frame and a return address; the ISA's `prepare` then points it at the program. */
+/** A machine with an empty stack; the ISA's `prepare` then sets the registers and points it at the program. */
 export function newMachine(): Machine {
   const m = new Machine();
   m.addRegion({ name: 'stack', base: STACK.base, bytes: new Uint8Array(STACK.size) });
-  m.sp = STACK.top;
-  m.X[29] = STACK.callerFrame;
-  m.X[30] = RETURN_SENTINEL;
   return m;
 }
 
 /** Names what a pointer points at when it is the return address or on the stack, else null. */
-export function labelPointer(v: bigint): string | null {
+export function labelPointer(v: bigint, spName = 'sp'): string | null {
   if (v === RETURN_SENTINEL) return 'return address (in caller)';
   if (v === STACK.callerFrame) return "caller's frame";
   if (v >= STACK.base && v <= STACK.base + BigInt(STACK.size)) {
     if (v === STACK.top) return '→ top of stack at call';
-    return `→ stack (call sp ${v < STACK.top ? '−' : '+'} ${hex(v < STACK.top ? STACK.top - v : v - STACK.top)})`;
+    return `→ stack (call ${spName} ${v < STACK.top ? '−' : '+'} ${hex(v < STACK.top ? STACK.top - v : v - STACK.top)})`;
   }
   return null;
 }
