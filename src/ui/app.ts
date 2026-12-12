@@ -46,7 +46,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
 
   root.innerHTML = `
   <header>
-    <span class="brand">ARM64 Visualizer</span>
+    <span class="brand">Assembly Visualizer</span>
     <div class="controls">
       <button id="reset" title="Reset (R)">⟲ Reset</button>
       <button id="back" title="Step back (←)">◀ Back</button>
