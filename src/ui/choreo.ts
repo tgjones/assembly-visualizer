@@ -214,7 +214,8 @@ export class Choreographer {
     }
     dst.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     const from = (src?.querySelector(':scope > .val') ?? src ?? dst).getBoundingClientRect();
-    const to = isSlot ? dst.getBoundingClientRect() : landingRect(dst, clone);
+    // The flags chip is not kept: it lands on the middle of the four flags. A probe among them would be a fifth one, at the right end.
+    const to = isSlot || e.to.k === 'flags' ? dst.getBoundingClientRect() : landingRect(dst, clone);
     clone.classList.add('flying');
     this.overlay.appendChild(clone);
     if (src) src.querySelector(':scope > .val')?.classList.add('hit');
