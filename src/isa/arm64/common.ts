@@ -1,5 +1,6 @@
 import { M32, M64, Machine, mask } from '../../core/machine';
-import type { Effect, Loc, Operand, Role, Trace, Val } from '../../core/types';
+import type { Loc, Operand } from '../../core/types';
+import { TraceBuilder, abs, fmtImm, sgn } from '../trace';
 import type { Instruction, MemOp, Op, RegOp } from './ast';
 
 export interface Handler {
@@ -7,21 +8,7 @@ export interface Handler {
   run(c: Ctx): void;
 }
 
-export class ExecError extends Error {
-  constructor(
-    message: string,
-    public ins: Instruction,
-    public cause?: unknown,
-  ) {
-    super(message);
-  }
-}
-
-export const hex = (v: bigint): string => (v < 0n ? '-0x' + (-v).toString(16) : '0x' + v.toString(16));
-/** Small numbers in decimal, large ones in hex. */
-export const fmtImm = (v: bigint): string => ((v < 0n ? -v : v) < 256n ? v.toString() : hex(v));
-export const sgn = (v: bigint): string => (v < 0n ? '−' : '+');
-export const abs = (v: bigint): bigint => (v < 0n ? -v : v);
+export { ExecError, abs, fmtImm, hex, sgn } from '../trace';
 
 export const regBits = (r: RegOp): number => ({ x: 64, w: 32, q: 128, d: 64, s: 32, v: 128 })[r.cls];
 export const isGpr = (r: Op | undefined): r is RegOp => !!r && r.k === 'reg' && (r.cls === 'x' || r.cls === 'w');
@@ -40,77 +27,24 @@ export function writeGpr(m: Machine, r: RegOp, v: bigint): void {
 }
 export const gprLoc = (r: RegOp): Loc => (r.zr ? { k: 'imm', tok: r.tok } : { k: 'reg', n: r.sp ? 31 : r.n, w: r.cls === 'w' });
 
-export class Ctx {
-  phases: Effect[][] = [];
-  roles = new Map<number, { role: Role; label: string }>();
-  title = '';
-  note = '';
-  explain = '';
-  pseudo = '';
-  nextPc: number;
-  end: Trace['end'] = null;
-  mem: Trace['mem'] = null;
-  flagsIn = false;
-  flagsOut = false;
-
+export class Ctx extends TraceBuilder {
   constructor(
-    public m: Machine,
+    m: Machine,
     public ins: Instruction,
-    public index: number,
+    index: number,
   ) {
-    this.nextPc = ins.pc + 4;
+    super(m, ins, index);
   }
 
-  P(...e: (Effect | null | false | undefined)[]): void {
-    const a = e.filter((x): x is Effect => !!x);
-    if (a.length) this.phases.push(a);
-  }
-  role(tok: number | undefined, role: Role, label: string): void {
-    if (tok !== undefined) this.roles.set(tok, { role, label });
-  }
-  /** A value for display: pointers (64-bit values inside set-up memory) are shown as such. */
-  val(raw: bigint, bits: number, text?: string): Val {
-    raw = BigInt.asUintN(bits, raw);
-    return { raw, bits, kind: bits === 64 && this.m.isPointer(raw) ? 'ptr' : 'int', text };
-  }
-  /**
-   * Makes sure the vector register is laid out as `arr`; returns the effect that shows the change.
-   * `overwritten` says the instruction replaces all of the register, so its old bytes are not shown in the new layout.
-   */
-  relayout(v: number, arr: string, overwritten = false): Effect | null {
-    if (this.m.arr[v] === arr) return null;
-    this.m.arr[v] = arr;
-    return overwritten ? { t: 'relayout', v, arr, blank: true } : { t: 'relayout', v, arr };
+  protected mnemonic(): string {
+    return this.ins.cond ? `b.${this.ins.cond}` : this.ins.arr ? `${this.ins.mnem}.${this.ins.arr}` : this.ins.mnem;
   }
 
-  operands(): Operand[] {
-    return this.ins.tokens.map((text, i) => {
-      const r = this.roles.get(i);
-      const op = this.ins.ops.find((o) => o.tok === i || (o.k === 'mem' && o.postTok === i));
-      let reg: Operand['reg'];
-      if (op && op.k === 'reg' && !op.zr) reg = { kind: 'x' === op.cls || 'w' === op.cls ? 'x' : 'v', n: op.n, bits: regBits(op) };
-      else if (op && op.k === 'mem') reg = { kind: 'x', n: op.base.n };
-      return { text, role: r?.role ?? null, label: r?.label ?? '', reg };
-    });
-  }
-
-  trace(): Trace {
-    return {
-      pc: this.ins.pc,
-      index: this.index,
-      mnemonic: this.ins.cond ? `b.${this.ins.cond}` : this.ins.arr ? `${this.ins.mnem}.${this.ins.arr}` : this.ins.mnem,
-      operands: this.operands(),
-      title: this.title,
-      note: this.note,
-      explain: this.explain,
-      pseudo: this.pseudo,
-      phases: this.phases,
-      nextPc: this.nextPc,
-      end: this.end,
-      mem: this.mem,
-      flagsIn: this.flagsIn,
-      flagsOut: this.flagsOut,
-    };
+  protected regOf(i: number): Operand['reg'] {
+    const op = this.ins.ops.find((o) => o.tok === i || (o.k === 'mem' && o.postTok === i));
+    if (op && op.k === 'reg' && !op.zr) return { kind: 'x' === op.cls || 'w' === op.cls ? 'x' : 'v', n: op.n, bits: regBits(op) };
+    if (op && op.k === 'mem') return { kind: 'x', n: op.base.n };
+    return undefined;
   }
 }
 

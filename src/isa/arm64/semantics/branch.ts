@@ -1,6 +1,7 @@
 import { RETURN_SENTINEL } from '../../../core/machine';
 import type { Flags, Val } from '../../../core/types';
 import type { RegOp, TargetOp } from '../ast';
+import { flagQuestion } from '../../trace';
 import { Ctx, type Handler, gprLoc, isGpr, readGpr } from '../common';
 
 export const CT: Record<string, { n: string; rule: string; sym: string; test: (f: Flags) => boolean }> = {
@@ -23,15 +24,6 @@ export const CT: Record<string, { n: string; rule: string; sym: string; test: (f
 
 const tgtOf = (c: Ctx): TargetOp => c.ins.ops.find((o): o is TargetOp => o.k === 'target')!;
 export const nowText = (f: Flags): string => `N${f.n} Z${f.z} C${f.c} V${f.v}`;
-
-function flagQuestion(c: Ctx, cond: string): string {
-  const lf = c.m.flagsFrom;
-  if (!lf || cond === 'al') return '';
-  const signed = ['lt', 'ge', 'gt', 'le'].includes(cond);
-  const f = (v: bigint): string => (signed ? BigInt.asIntN(lf.bits, v) : BigInt.asUintN(lf.bits, v)).toString();
-  const sym = CT[cond].sym;
-  return lf.kind === 'cmp' ? ` Was ${f(lf.a)} ${sym} ${f(lf.b)}?` : ` Was the result (${BigInt.asIntN(lf.bits, lf.r)}) ${sym} 0?`;
-}
 
 export const branchHandlers: Record<string, Handler> = {
   b: {
@@ -59,7 +51,7 @@ export const branchHandlers: Record<string, Handler> = {
       c.title = `Branch if ${info.n}`;
       c.pseudo = `if (${cond}) goto {0}`;
       const lf = c.m.flagsFrom;
-      c.explain = `Reads the condition flags${lf ? ` that \`${lf.text}\` set` : ''}. "${cond}" means ${info.n}, which is true when ${info.rule}.${flagQuestion(c, cond)} If so, jump to ${t.name}; otherwise carry on.`;
+      c.explain = `Reads the condition flags${lf ? ` that \`${lf.text}\` set` : ''}. "${cond}" means ${info.n}, which is true when ${info.rule}.${cond === 'al' ? '' : flagQuestion(lf, info.sym, ['lt', 'ge', 'gt', 'le'].includes(cond))} If so, jump to ${t.name}; otherwise carry on.`;
       const fv: Val = { raw: BigInt(f.n * 8 + f.z * 4 + f.c * 2 + f.v), bits: 4, kind: 'flags', text: nowText(f) };
       c.P({ t: 'formula', lane: 0, label: `condition "${cond}"`, template: `{a} ⇒ ${info.rule}?  {r}` });
       c.P({ t: 'flags', mode: 'read', flags: f }, { t: 'move', from: { k: 'flags' }, to: { k: 'eu', lane: 0, slot: 'a' }, val: fv, role: 'flags' });

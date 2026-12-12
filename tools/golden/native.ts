@@ -81,22 +81,23 @@ function wrapper(i: number, c: NativeCase): string {
   return L.join('\n') + '\n';
 }
 
-export class NativeSuite {
+/** Builds the driver with one wrapper per case, and runs cases in it. */
+export class Driver {
   private dir: string;
   private bin: string;
   private n = 0;
 
-  constructor(cases: NativeCase[]) {
+  constructor(cases: NativeCase[], wrap: (i: number, c: NativeCase) => string, clangArgs: string[]) {
     this.dir = mkdtempSync(join(tmpdir(), 'golden-'));
     const root = fileURLToPath(new URL('./', import.meta.url));
-    const asm = cases.map((c, i) => wrapper(i, c)).join('\n');
+    const asm = cases.map((c, i) => wrap(i, c)).join('\n');
     const table = `typedef struct state state_t;\n${cases.map((_, i) => `extern void snip${i}(void*);`).join('\n')}\nvoid (*cases[])(void*) = {${cases.map((_, i) => `snip${i}`).join(',')}};\nint ncases = ${cases.length};\n`;
     writeFileSync(join(this.dir, 'snips.s'), asm);
     writeFileSync(join(this.dir, 'table.c'), table.replace('typedef struct state state_t;\n', ''));
     this.bin = join(this.dir, 'driver');
     mkdirSync(this.dir, { recursive: true });
     // The driver declares `cases` with a typed argument; the table uses void*, which is ABI-identical.
-    const r = spawnSync('clang', ['-arch', 'arm64', '-O0', '-Wno-incompatible-pointer-types', '-o', this.bin, root + 'driver.c', join(this.dir, 'table.c'), join(this.dir, 'snips.s')], { encoding: 'utf8' });
+    const r = spawnSync('clang', [...clangArgs, '-O0', '-Wno-incompatible-pointer-types', '-o', this.bin, root + 'driver.c', join(this.dir, 'table.c'), join(this.dir, 'snips.s')], { encoding: 'utf8' });
     if (r.status !== 0) throw new Error('clang failed:\n' + r.stderr);
     const probe = spawnSync(this.bin, ['probe'], { encoding: 'utf8' });
     if (probe.status !== 0) throw new Error('could not find free addresses for the test memory');
@@ -105,14 +106,27 @@ export class NativeSuite {
     layout.stack = BigInt(b);
   }
 
-  run(index: number, input: State): State {
+  /** Runs case `index` once per record of `input` and returns the records it leaves. */
+  exec(index: number, input: Buffer): Buffer {
     const inp = join(this.dir, `in${this.n}.bin`);
     const out = join(this.dir, `out${this.n}.bin`);
     this.n++;
-    writeFileSync(inp, encode(input));
+    writeFileSync(inp, input);
     const r = spawnSync(this.bin, [String(index), inp, out, String(layout.buf), String(layout.stack)]);
     if (r.status !== 0) throw new Error(`native run of case ${index} failed (status ${r.status}, signal ${r.signal}) ${r.stderr} [${this.dir}]`);
-    return decode(readFileSync(out));
+    return readFileSync(out);
+  }
+}
+
+export class NativeSuite {
+  private driver: Driver;
+
+  constructor(cases: NativeCase[]) {
+    this.driver = new Driver(cases, wrapper, ['-arch', 'arm64']);
+  }
+
+  run(index: number, input: State): State {
+    return decode(this.driver.exec(index, encode(input)));
   }
 }
 

@@ -2,7 +2,7 @@ import { History } from '../core/history';
 import type { Machine } from '../core/machine';
 import type { ParseError, Trace } from '../core/types';
 import { DEFAULT_CODE, EXAMPLES } from '../defaults';
-import { arm64 } from '../isa/arm64';
+import { detectIsa } from '../isa/detect';
 import type { Isa } from '../isa/types';
 import { explainFault, labelPointer, newMachine } from '../core/start';
 import { Choreographer } from './choreo';
@@ -42,7 +42,7 @@ function openMore(html: string): void {
 export async function startApp(root: HTMLElement): Promise<void> {
   const shared = await decodeShare(location.hash);
   let code = shared?.code ?? DEFAULT_CODE;
-  const isa: Isa = arm64;
+  let isa: Isa = detectIsa(code);
 
   root.innerHTML = `
   <header>
@@ -59,7 +59,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     </div>
   </header>
   <main id="main">
-    <section><div class="paneh">Code <span class="note" id="jumpnote"></span> <button id="collapse" title="Collapse the code pane">⟨⟩</button></div><div id="codewrap"><div id="editor"></div></div></section>
+    <section><div class="paneh">Code <span class="note" id="isaname"></span> <span class="note" id="jumpnote"></span> <button id="collapse" title="Collapse the code pane">⟨⟩</button></div><div id="codewrap"><div id="editor"></div></div></section>
     <section id="center">
       <div id="strip"></div>
       <div id="eu"><div class="al"><b>Execution unit</b><span id="eulabel">idle</span></div><div id="eulanes"></div></div>
@@ -149,10 +149,12 @@ export async function startApp(root: HTMLElement): Promise<void> {
     void choreo.cancel();
     running = false;
     busy = false;
+    isa = detectIsa(code);
     const parsed = isa.parse(code);
     const errors: ParseError[] = parsed.errors;
     editor.setIsa(isa);
     editor.te.setErrors(errors);
+    $('isaname').textContent = isa.name;
     $('xnote').textContent = isa.regNotes.x;
     $('vnote').textContent = isa.regNotes.v;
     editor.setProgram(parsed.lines);
@@ -164,7 +166,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     if (!parsed.lines.length || errors.length) {
       const n = errors.length;
       $('strip').className = '';
-      $('strip').innerHTML = `<div class="errbox">${n ? `Code: line ${errors[0].line + 1}: ${esc(errors[0].message)}${n > 1 ? ` (and ${n - 1} more)` : ''}` : 'Paste some ARM64 assembly in the code pane.'}</div>`;
+      $('strip').innerHTML = `<div class="errbox">${n ? `Code: line ${errors[0].line + 1}: ${esc(errors[0].message)}${n > 1 ? ` (and ${n - 1} more)` : ''}` : 'Paste some ARM64 or x64 assembly in the code pane.'}</div>`;
       for (const id of ['step', 'run', 'back']) ($(id) as HTMLButtonElement).disabled = true;
       stage.build(isa, { x: [], v: [] });
       stage.clearEU();

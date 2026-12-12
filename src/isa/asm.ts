@@ -1,0 +1,215 @@
+/** Assembly text common to the ISAs: labels, comments and data directives, as GNU-style assemblers write them. */
+import type { ParseError } from '../core/types';
+
+/** A parse error in one line; the caller adds where it is. */
+export class Err extends Error {}
+
+/** Address of the data region. Code addresses are synthetic (4 bytes per instruction, from 0) and far below it. */
+export const DATA_BASE = 0x10000;
+
+export interface LabelInfo {
+  kind: 'code' | 'data';
+  addr: number;
+}
+
+export function splitTop(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of s) {
+    if (ch === '[') depth++;
+    if (ch === ']') depth--;
+    if (ch === ',' && depth === 0) {
+      out.push(cur.trim());
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+export function parseInt64(t: string): bigint | null {
+  const m = t.match(/^(-?)(0x[0-9a-f]+|\d+)$/i);
+  if (!m) return null;
+  const v = BigInt(m[2]);
+  return m[1] ? -v : v;
+}
+
+// ---- data directives -------------------------------------------------------------------------------------------
+
+const DATA_SIZES: Record<string, number> = { word: 4, long: 4, int: 4, '4byte': 4, xword: 8, quad: 8, dword: 8, '8byte': 8, hword: 2, short: 2, '2byte': 2, byte: 1 };
+const DATA_KINDS = new Set([...Object.keys(DATA_SIZES), 'zero', 'space', 'skip', 'string', 'asciz', 'ascii', 'float', 'double']);
+
+function parseString(t: string): number[] {
+  const m = t.trim().match(/^"((?:[^"\\]|\\.)*)"$/);
+  if (!m) throw new Err(`Expected a "quoted string", found "${t.trim()}"`);
+  const out: number[] = [];
+  const s = m[1];
+  const esc: Record<string, number> = { n: 10, t: 9, r: 13, '0': 0, '\\': 92, '"': 34, "'": 39, a: 7, b: 8, f: 12, v: 11 };
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== '\\') {
+      out.push(...new TextEncoder().encode(s[i]));
+      continue;
+    }
+    const oct = s.slice(i + 1).match(/^[0-7]{1,3}/);
+    if (oct) {
+      out.push(parseInt(oct[0], 8) & 0xff);
+      i += oct[0].length;
+    } else if (s[i + 1] in esc) out.push(esc[s[++i]]);
+    else throw new Err(`Unknown escape "\\${s[i + 1]}" in string`);
+  }
+  return out;
+}
+
+/** The bytes a data directive places, or null when `name` is not a data directive. */
+function dataBytes(name: string, args: string): number[] | null {
+  if (!DATA_KINDS.has(name)) return null;
+  const out: number[] = [];
+  if (name === 'string' || name === 'asciz' || name === 'ascii') {
+    for (const a of splitTop(args)) {
+      out.push(...parseString(a));
+      if (name !== 'ascii') out.push(0);
+    }
+    return out;
+  }
+  if (name === 'zero' || name === 'space' || name === 'skip') {
+    const [n, fill] = splitTop(args);
+    const count = parseInt64(n ?? '');
+    if (count === null || count < 0n || count > 65536n) throw new Err(`".${name}" needs a size between 0 and 65536`);
+    return Array<number>(Number(count)).fill(fill ? Number(parseInt64(fill) ?? 0n) & 0xff : 0);
+  }
+  const size = name === 'float' ? 4 : name === 'double' ? 8 : DATA_SIZES[name];
+  const items = splitTop(args);
+  if (!items.length) throw new Err(`".${name}" needs a value`);
+  for (const a of items) {
+    const buf = new DataView(new ArrayBuffer(8));
+    if (name === 'float' || name === 'double') {
+      const v = Number(a);
+      if (Number.isNaN(v) && !/^nan$/i.test(a)) throw new Err(`"${a}" is not a number`);
+      if (size === 4) buf.setFloat32(0, v, true);
+      else buf.setFloat64(0, v, true);
+    } else {
+      const v = parseInt64(a);
+      if (v === null) throw new Err(`".${name}" supports plain numbers only, not "${a}"`);
+      buf.setBigUint64(0, BigInt.asUintN(64, v), true);
+    }
+    for (let i = 0; i < size; i++) out.push(buf.getUint8(i));
+  }
+  return out;
+}
+
+// ---- source --------------------------------------------------------------------------------------------------
+
+/** One instruction line, before its ISA reads the operands. */
+export interface Raw {
+  pc: number;
+  mnem: string;
+  args: string;
+  comment: string;
+  srcLine: number;
+  col: number;
+  endCol: number;
+}
+
+export interface Source {
+  raws: Raw[];
+  labels: Map<string, LabelInfo>;
+  /** Data placed by directives (`.word`, `.string` ...), as a read-only region; null when there is none. */
+  data: { base: bigint; bytes: Uint8Array } | null;
+  errors: ParseError[];
+  error(line: number, col: number, endCol: number, message: string): void;
+}
+
+/** Splits a program into instructions, labels and data. `comments` are the strings that start a comment. */
+export function scanSource(src: string, comments: string[]): Source {
+  const errors: ParseError[] = [];
+  const err = (line: number, col: number, endCol: number, message: string): void => void errors.push({ line, col, endCol: Math.max(endCol, col + 1), message });
+  const raws: Raw[] = [];
+  const labels = new Map<string, LabelInfo>();
+  const data: number[] = [];
+  let pending: { name: string; line: number }[] = [];
+  let align = 1;
+
+  const bind = (kind: LabelInfo['kind'], addr: number): void => {
+    for (const l of pending) {
+      if (labels.has(l.name)) err(l.line, 0, 1000, `The label "${l.name}" is defined twice`);
+      else labels.set(l.name, { kind, addr });
+    }
+    pending = [];
+  };
+
+  src.split(/\r?\n/).forEach((line, srcLine) => {
+    let body = line;
+    let comment = '';
+    const ci = comments.map((c) => body.indexOf(c)).filter((i) => i >= 0);
+    if (ci.length && !/^\s*\.(string|asciz|ascii)\b/.test(body)) {
+      const at = Math.min(...ci);
+      comment = body.slice(at).replace(/^(;|\/\/|#)\s*/, '').trim();
+      body = body.slice(0, at);
+    }
+    const col = body.length - body.trimStart().length;
+    const endCol = body.trimEnd().length;
+    body = body.trim();
+    // Labels: "name:" in front of something, or a whole line that ends with ":" (a demangled C++ name may hold anything).
+    for (;;) {
+      if (!body) return;
+      if (body.endsWith(':')) {
+        pending.push({ name: body.slice(0, -1).trim().replace(/^"(.*)"$/, '$1'), line: srcLine });
+        return;
+      }
+      const simple = body.match(/^([\w.$]+):(?!:)\s*(.*)$/);
+      if (simple) {
+        if (/^[0-9a-f]+$/i.test(simple[1]) && simple[2]) {
+          err(srcLine, col, endCol, 'Lines that start with an address ("1c: ldr …") are not supported. Paste compiler output, such as Godbolt, with labels instead.');
+        }
+        pending.push({ name: simple[1], line: srcLine });
+        body = simple[2];
+        continue;
+      }
+      break;
+    }
+    const mm = body.match(/^(\S+)\s*(.*)$/)!;
+    const word = mm[1].toLowerCase();
+    if (word.startsWith('.')) {
+      const name = word.slice(1);
+      try {
+        if (name === 'p2align' || name === 'align' || name === 'balign') {
+          const n = parseInt64(splitTop(mm[2])[0] ?? '');
+          if (n !== null && n >= 0n && n <= 12n) align = Math.max(align, name === 'balign' ? Number(n) : 2 ** Number(n));
+          return;
+        }
+        if (name === 'set' || name === 'equ') {
+          // gcc marks the start of a data block with `.set .LANCHOR0,. + 0`: a label at the current data position.
+          const [sym, val] = splitTop(mm[2]);
+          const at = val?.replace(/\s+/g, '').match(/^\.(?:\+(\d+))?$/);
+          if (sym && at) {
+            while (data.length % align) data.push(0);
+            if (labels.has(sym)) err(srcLine, col, endCol, `The label "${sym}" is defined twice`);
+            else labels.set(sym, { kind: 'data', addr: DATA_BASE + data.length + Number(at[1] ?? 0) });
+          }
+          return;
+        }
+        const bytes = dataBytes(name, mm[2]);
+        if (bytes) {
+          while (data.length % align) data.push(0);
+          align = 1;
+          bind('data', DATA_BASE + data.length);
+          data.push(...bytes);
+        }
+      } catch (e) {
+        if (e instanceof Err) err(srcLine, col, endCol, e.message);
+        else throw e;
+      }
+      return; // other directives (.text, .globl, .type, .size, .cfi_* …) say nothing the simulation needs
+    }
+    align = 1;
+    const pc = raws.length * 4;
+    bind('code', pc);
+    raws.push({ pc, mnem: word, args: mm[2], comment, srcLine, col, endCol });
+  });
+  bind('code', raws.length * 4);
+
+  const bytes = data.length ? new Uint8Array(Math.ceil(data.length / 16) * 16) : null;
+  bytes?.set(data);
+  return { raws, labels, data: bytes ? { base: BigInt(DATA_BASE), bytes } : null, errors, error: err };
+}

@@ -29,6 +29,27 @@ function landingRect(dst: HTMLElement, chip: HTMLElement): DOMRect {
   return r;
 }
 
+/**
+ * For each phase, whether the execution unit shows several lanes. A formula in lane 0 starts a new calculation,
+ * which keeps its layout until the next one (an address first, then four additions side by side, for example).
+ */
+function multiLane(phases: Trace['phases']): boolean[] {
+  const multi = phases.map(() => false);
+  let start = 0;
+  let many = false;
+  const close = (end: number): void => void multi.fill(many, start, end);
+  phases.forEach((phase, p) => {
+    if (phase.some((e) => e.t === 'formula' && e.lane === 0)) {
+      close(p);
+      start = p;
+      many = false;
+    }
+    many ||= phase.some((e) => e.t === 'formula' && e.lane > 0);
+  });
+  close(phases.length);
+  return multi;
+}
+
 export class Choreographer {
   private anims = new Set<Animation>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
@@ -72,11 +93,11 @@ export class Choreographer {
       const val = e.t === 'move' || e.t === 'produce' ? e.val : null;
       if (slot && val) stage.slotChars.set(slot, Math.max(stage.slotChars.get(slot) ?? 0, fmtVal(val).length));
     }
-    const multi = trace.phases.some((p) => p.some((e) => e.t === 'formula' && e.lane > 0));
+    const multi = multiLane(trace.phases);
     if (lead && phaseMs > 0) await this.sleep(phaseMs * LEAD);
-    for (const phase of trace.phases) {
+    for (const [p, phase] of trace.phases.entries()) {
       if (!live()) return;
-      await Promise.all(phase.map((e, i) => this.apply(e, phaseMs, i, multi)));
+      await Promise.all(phase.map((e, i) => this.apply(e, phaseMs, i, multi[p])));
       if (phaseMs > 0 && live()) await this.sleep(phaseMs * 0.12);
     }
     if (!live()) return;

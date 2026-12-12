@@ -1,6 +1,6 @@
 import type { Machine } from '../../core/machine';
 import type { Isa } from '../types';
-import type { Program, RegOp } from './ast';
+import type { Instruction, Program, RegOp } from './ast';
 import { parseProgram } from './parser';
 import { abiRole } from './registers';
 import { step } from './semantics';
@@ -69,8 +69,9 @@ export const arm64: Isa = {
   abiRole,
   describeFault(err, m) {
     if (!(err instanceof ExecError) || !(err.cause instanceof MemoryError)) return null;
-    const mem = err.ins.ops.find((o) => o.k === 'mem');
+    const ins = err.ins as Instruction;
+    const mem = ins.ops.find((o) => o.k === 'mem');
     const base = mem && mem.k === 'mem' ? { name: mem.base.text.toLowerCase(), value: mem.base.sp ? m.sp : m.X[mem.base.n], offset: mem.mode === 'post' ? 0n : mem.off } : undefined;
-    return { insText: err.ins.text, addr: err.cause.addr, size: err.cause.size, write: err.cause.write, base };
+    return { insText: ins.text, addr: err.cause.addr, size: err.cause.size, write: err.cause.write, base };
   },
 };

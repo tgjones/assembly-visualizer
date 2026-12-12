@@ -1,3 +1,5 @@
+import type { LabelInfo } from '../asm';
+
 export type RegClass = 'x' | 'w' | 'q' | 'd' | 's' | 'v';
 
 export interface RegOp {
@@ -64,11 +66,6 @@ export interface Instruction {
   text: string;
 }
 
-export interface LabelInfo {
-  kind: 'code' | 'data';
-  addr: number;
-}
-
 export interface Program {
   ins: Instruction[];
   byPc: Map<number, number>;
@@ -78,6 +75,3 @@ export interface Program {
   /** Data placed by directives (`.word`, `.string` ...), as a read-only region; null when there is none. */
   data: { base: bigint; bytes: Uint8Array } | null;
 }
-
-/** Address of the data region. Code addresses are synthetic (4 bytes per instruction, from 0) and far below it. */
-export const DATA_BASE = 0x10000;

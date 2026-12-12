@@ -212,7 +212,8 @@ export class Stage {
       const slot = this.arch.stackSlots.find((s) => top + s.off === o);
       const size = slot?.size ?? 4;
       const label = slot?.label ?? (o === top ? `${this.arch.spName} at call` : '');
-      items.push({ off: o, size, make: () => this.cell(STACK.base + BigInt(o), size, slot ? 'ptr' : 'int', true, label, '') });
+      const off = o;
+      items.push({ off, size, make: () => this.cell(STACK.base + BigInt(off), size, slot ? 'ptr' : 'int', true, label, '') });
       o += size - 4;
     }
     for (const r of this.rowsOf(STACK.base, lo, items)) el.appendChild(r);
