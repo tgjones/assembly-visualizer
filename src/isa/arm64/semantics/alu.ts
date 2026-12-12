@@ -2,9 +2,9 @@ import type { Flags, Loc, Val } from '../../../core/types';
 import type { ImmOp, Instruction, RegOp } from '../ast';
 import { Ctx, type Handler, abs, fmtImm, gprLoc, hex, isGpr, mask, readGpr, writeGpr } from '../common';
 
-type Kind = 'add' | 'sub' | 'adds' | 'subs' | 'and' | 'ands' | 'cmp' | 'tst';
+type Kind = 'add' | 'sub' | 'adds' | 'subs' | 'and' | 'ands' | 'cmp' | 'cmn' | 'tst';
 
-function addc(a: bigint, b: bigint, cin: bigint, bits: number): { r: bigint; f: Flags } {
+export function addc(a: bigint, b: bigint, cin: bigint, bits: number): { r: bigint; f: Flags } {
   const M = mask(bits);
   a &= M;
   b &= M;
@@ -16,7 +16,7 @@ function addc(a: bigint, b: bigint, cin: bigint, bits: number): { r: bigint; f: 
 
 function shape(kind: Kind) {
   return (i: Instruction): string | null => {
-    const discard = kind === 'cmp' || kind === 'tst';
+    const discard = kind === 'cmp' || kind === 'cmn' || kind === 'tst';
     const want = discard ? 2 : 3;
     if (i.ops.length !== want) return `"${i.mnem}" takes ${want} operands`;
     const regs = i.ops.slice(0, want - 1);
@@ -38,13 +38,14 @@ const INFO: Record<Kind, { sym: string; title: string; note: string }> = {
   and: { sym: '&', title: 'Bitwise AND', note: '' },
   ands: { sym: '&', title: 'Bitwise AND and set flags', note: '' },
   cmp: { sym: '−', title: 'Compare', note: '`cmp` is `subs` that throws its result away and keeps only the flags.' },
+  cmn: { sym: '+', title: 'Compare with the negative', note: '`cmn` is `adds` that throws its result away and keeps only the flags.' },
   tst: { sym: '&', title: 'Test bits', note: '`tst` is `ands` that throws its result away and keeps only the flags.' },
 };
 
 function run(kind: Kind) {
   return (c: Ctx): void => {
     const ins = c.ins;
-    const discard = kind === 'cmp' || kind === 'tst';
+    const discard = kind === 'cmp' || kind === 'cmn' || kind === 'tst';
     const setF = discard || kind === 'adds' || kind === 'subs' || kind === 'ands';
     const d = discard ? null : (ins.ops[0] as RegOp);
     const n = ins.ops[discard ? 0 : 1] as RegOp;
@@ -94,7 +95,7 @@ function run(kind: Kind) {
     const P0 = d ? '{0} = {1}' : '{0}';
     const P1 = d ? '{2}' : '{1}';
     const Px = bOp.shift !== undefined ? `(${P1} << ${sh})` : P1;
-    c.pseudo = discard ? `flags = ${kind === 'cmp' ? 'compare' : 'test'}({0}, ${bOp.shift !== undefined ? `{1} << ${sh}` : '{1}'})` : `${P0} ${info.sym} ${Px}${setF ? ';   flags = facts about the result' : ''}`;
+    c.pseudo = discard ? `flags = ${kind === 'cmp' ? 'compare' : kind === 'cmn' ? 'compare negated' : 'test'}({0}, ${bOp.shift !== undefined ? `{1} << ${sh}` : '{1}'})` : `${P0} ${info.sym} ${Px}${setF ? ';   flags = facts about the result' : ''}`;
     const shiftNote = bOp.shift !== undefined ? ` ${B} is first shifted left by ${sh} bits, i.e. multiplied by ${1n << sh}. That turns an element index into a byte offset, because each int is ${1n << sh} bytes.` : '';
     const D = d?.text.toLowerCase();
     switch (kind) {
@@ -109,6 +110,7 @@ function run(kind: Kind) {
       case 'subs': c.explain = `${D} = ${A} − ${Bx}, and also records facts about the result in the flags (Z = 1 if it is zero). A conditional branch after it can then ask "did we reach zero?". This is the usual way to count down a loop.`; break;
       case 'adds': c.explain = `${D} = ${A} + ${Bx}, and also records facts about the result in the flags (Z = 1 if it is zero). Here the counter starts negative and counts up to zero.`; break;
       case 'cmp': c.explain = `Computes ${A} − ${B} only to set the condition flags (N Z C V), then throws the result away. The conditional branch right after it reads those flags.`; break;
+      case 'cmn': c.explain = `Computes ${A} + ${B} only to set the condition flags (N Z C V), then throws the result away. It is how the compiler asks whether ${A} equals the negative of ${B}, or checks a range without a separate subtraction.`; break;
       case 'tst': c.explain = `Computes ${A} & ${B} only to set the flags, then throws the result away. Z = 1 means none of those bits were set.`; break;
     }
     c.P({ t: 'formula', lane: 0, label: info.title.toLowerCase(), template: tpl });
@@ -135,7 +137,7 @@ function run(kind: Kind) {
 }
 
 export const aluHandlers: Record<string, Handler> = {};
-for (const k of ['add', 'sub', 'adds', 'subs', 'and', 'ands', 'cmp', 'tst'] as Kind[]) aluHandlers[k] = { check: shape(k), run: run(k) };
+for (const k of ['add', 'sub', 'adds', 'subs', 'and', 'ands', 'cmp', 'cmn', 'tst'] as Kind[]) aluHandlers[k] = { check: shape(k), run: run(k) };
 
 /** mov: register, immediate, or to/from sp. */
 aluHandlers['mov'] = {
@@ -175,5 +177,35 @@ aluHandlers['mov'] = {
     if (d.cls === 'w') c.explain += ` Writing ${d.text.toLowerCase()} (the low 32 bits of x${d.n}) also clears the upper 32 bits of x${d.n}.`;
     writeGpr(c.m, d, v);
     c.P({ t: 'move', from, to: gprLoc(d), val, role: 'src1' }, d.cls === 'w' && !d.zr ? { t: 'zeroUpper', n: d.n } : null);
+  },
+};
+
+/** lsl by an immediate: shift left, i.e. multiply by a power of two. */
+aluHandlers['lsl'] = {
+  check(i) {
+    const [d, n, s] = i.ops;
+    if (i.ops.length !== 3 || !isGpr(d) || !isGpr(n) || s.k !== 'imm' || (d as RegOp).cls !== (n as RegOp).cls) return '"lsl" needs two matching x/w registers and a shift amount like #2';
+    if (s.v < 0n || s.v >= ((d as RegOp).cls === 'w' ? 32n : 64n)) return `"lsl" cannot shift by ${s.v} bits`;
+    return null;
+  },
+  run(c) {
+    const [d, n, s] = c.ins.ops as [RegOp, RegOp, ImmOp];
+    const bits = d.cls === 'w' ? 32 : 64;
+    const av = readGpr(c.m, n);
+    const r = (av << s.v) & mask(bits);
+    c.role(d.tok, 'dst', 'destination');
+    c.role(n.tok, 'src1', 'value to shift');
+    c.role(s.tok, 'src2', `shift left by ${s.v}`);
+    c.title = 'Shift left';
+    c.pseudo = '{0} = {1} << {2}';
+    c.explain = `Moves every bit of ${n.text.toLowerCase()} ${s.v} places to the left and fills with zeros, which multiplies it by ${1n << s.v}. Compilers use it to turn an element index into a byte offset.`;
+    c.P({ t: 'formula', lane: 0, label: 'shift left', template: `{a} << {b} = {r}` });
+    c.P(
+      { t: 'move', from: gprLoc(n), to: { k: 'eu', lane: 0, slot: 'a' }, val: c.val(av, bits), role: 'src1' },
+      { t: 'move', from: { k: 'imm', tok: s.tok }, to: { k: 'eu', lane: 0, slot: 'b' }, val: c.val(s.v, bits, fmtImm(s.v)), role: 'src2' },
+    );
+    c.P({ t: 'produce', lane: 0, val: c.val(r, bits) });
+    writeGpr(c.m, d, r);
+    c.P({ t: 'move', from: { k: 'eu', lane: 0, slot: 'r' }, to: gprLoc(d), val: c.val(r, bits), role: 'dst' }, d.cls === 'w' && !d.zr ? { t: 'zeroUpper', n: d.n } : null);
   },
 };

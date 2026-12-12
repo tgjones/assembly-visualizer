@@ -320,7 +320,15 @@ export function parseProgram(src: string): { program: Program; lines: ProgramLin
         cond = suffix === 'cs' ? 'hs' : suffix === 'cc' ? 'lo' : suffix;
       }
       const lead = TARGET_AFTER[base];
-      const ops = buildOps(r.tokens, lead === undefined ? -1 : lead);
+      let ccond: string | undefined;
+      let opTokens = r.tokens;
+      if (base === 'ccmp' || base === 'ccmn') {
+        const t = r.tokens[r.tokens.length - 1]?.toLowerCase();
+        if (r.tokens.length !== 4 || !CONDS.has(t)) throw new Err(`"${base}" needs four operands ending in a condition, like "${base} w8, #8, #0, ls"`);
+        ccond = t === 'cs' ? 'hs' : t === 'cc' ? 'lo' : t;
+        opTokens = r.tokens.slice(0, -1);
+      }
+      const ops = buildOps(opTokens, lead === undefined ? -1 : lead);
       for (const o of ops) {
         if (o.k === 'target') {
           const l = labels.get(o.name);
@@ -340,7 +348,7 @@ export function parseProgram(src: string): { program: Program; lines: ProgramLin
         if (o.k === 'reg' && o.arr && !arr) arr = o.arr;
       }
       if (base === 'b' && cond) base = 'b.cond';
-      const i: Instruction = { pc: r.pc, mnem: base, cond, arr, ops, tokens: r.tokens, comment: r.comment, srcLine: r.srcLine, text: `${r.mnem} ${r.tokens.join(', ')}`.trim() };
+      const i: Instruction = { pc: r.pc, mnem: base, cond, ccond, arr, ops, tokens: r.tokens, comment: r.comment, srcLine: r.srcLine, text: `${r.mnem} ${r.tokens.join(', ')}`.trim() };
       const bad = check(i);
       if (bad) throw new Err(bad);
       ins.push(i);

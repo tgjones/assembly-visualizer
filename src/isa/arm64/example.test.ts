@@ -39,3 +39,19 @@ describe('examples/copy-add (Godbolt output)', () => {
     expect(machine.X[0]).toBe(14n);
   });
 });
+
+const COPY_ADD_VEC = readFileSync(new URL('../../../examples/copy-add-vectorizable/copy-add-vectorizable.s', import.meta.url), 'utf8');
+
+describe('examples/copy-add-vectorizable (Godbolt output)', () => {
+  it('parses without errors and starts at main', () => {
+    expect(arm64.parse(COPY_ADD_VEC).errors).toEqual([]);
+    const { program } = fromSource(COPY_ADD_VEC);
+    expect(program.entry).toBe(program.labels.get('main')!.addr);
+  });
+  it('runs from main to the end and returns 14', () => {
+    const { program, machine } = fromSource(COPY_ADD_VEC);
+    run(machine, program);
+    expect(machine.halted).toMatchObject({ ok: true });
+    expect(machine.X[0]).toBe(14n);
+  });
+});

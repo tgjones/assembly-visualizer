@@ -1,3 +1,4 @@
+// https://godbolt.org/z/dTWo3P14z
 struct ArrayInt
 {
     int Length;

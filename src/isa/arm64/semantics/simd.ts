@@ -34,6 +34,27 @@ export const simdHandlers: Record<string, Handler> = {
       c.P(...[0, 1].map((i): Effect => ({ t: 'move', from: { k: 'imm', tok: imm.tok }, to: L(d.n, i, 64), val: c.val(v, 64, text), role: 'src1' })));
     },
   },
+  'movi.4s': {
+    check(i) {
+      const [d, imm] = i.ops;
+      if (i.ops.length !== 2 || !isVec(d, 'v') || imm?.k !== 'imm') return '"movi" needs a vector register and an immediate';
+      if (imm.shift !== undefined) return '"movi" with a shifted immediate is not supported yet';
+      if (imm.v < 0n || imm.v > 255n) return 'For ".4s", the constant must be between 0 and 255';
+      return null;
+    },
+    run(c) {
+      const [d, imm] = c.ins.ops as [RegOp, ImmOp];
+      c.role(d.tok, 'dst', 'destination');
+      c.role(imm.tok, 'src1', 'constant (per 32-bit lane)');
+      c.title = 'Fill a vector register with a constant';
+      c.pseudo = '{0}[i] = {1}     for i = 0, 1, 2, 3';
+      c.explain = `".4s" means "treat v${d.n} as 4 lanes of 32 bits". Every lane gets the constant ${imm.v}. A loop that adds ${imm.v} to every element keeps this register as the "+${imm.v}" operand of a vector add.`;
+      const pre = c.relayout(d.n, '4s', true);
+      if (pre) c.P(pre);
+      for (const i of LANES) c.m.setLane(d.n, i, 32, imm.v);
+      c.P(...LANES.map((i): Effect => ({ t: 'move', from: { k: 'imm', tok: imm.tok }, to: L(d.n, i), val: c.val(imm.v, 32), role: 'src1' })));
+    },
+  },
   'add.4s': {
     check: (i) => (i.ops.length === 3 && i.ops.every((o) => isVec(o, 'v')) ? null : '"add" with .4s needs three vector registers'),
     run(c) {

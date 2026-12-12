@@ -5,10 +5,11 @@ import { Ctx, ExecError, type Handler } from '../common';
 import { addressHandlers } from './address';
 import { aluHandlers } from './alu';
 import { branchHandlers } from './branch';
+import { condcmpHandlers } from './condcmp';
 import { loadstoreHandlers } from './loadstore';
 import { simdHandlers } from './simd';
 
-const HANDLERS: Record<string, Handler> = { ...aluHandlers, ...addressHandlers, ...branchHandlers, ...loadstoreHandlers, ...simdHandlers };
+const HANDLERS: Record<string, Handler> = { ...aluHandlers, ...addressHandlers, ...branchHandlers, ...condcmpHandlers, ...loadstoreHandlers, ...simdHandlers };
 
 export const keyOf = (i: Instruction): string => (i.mnem === 'b.cond' ? 'b.cond' : i.arr ? `${i.mnem}.${i.arr}` : i.mnem);
 

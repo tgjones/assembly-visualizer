@@ -3,7 +3,7 @@ import type { Flags, Val } from '../../../core/types';
 import type { RegOp, TargetOp } from '../ast';
 import { Ctx, type Handler, gprLoc, isGpr, readGpr } from '../common';
 
-const CT: Record<string, { n: string; rule: string; sym: string; test: (f: Flags) => boolean }> = {
+export const CT: Record<string, { n: string; rule: string; sym: string; test: (f: Flags) => boolean }> = {
   eq: { n: 'equal', rule: 'Z = 1', sym: '==', test: (f) => f.z === 1 },
   ne: { n: 'not equal', rule: 'Z = 0', sym: '≠', test: (f) => f.z === 0 },
   hs: { n: 'higher or same (unsigned ≥)', rule: 'C = 1', sym: '≥ (unsigned)', test: (f) => f.c === 1 },
@@ -22,7 +22,7 @@ const CT: Record<string, { n: string; rule: string; sym: string; test: (f: Flags
 };
 
 const tgtOf = (c: Ctx): TargetOp => c.ins.ops.find((o): o is TargetOp => o.k === 'target')!;
-const nowText = (f: Flags): string => `N${f.n} Z${f.z} C${f.c} V${f.v}`;
+export const nowText = (f: Flags): string => `N${f.n} Z${f.z} C${f.c} V${f.v}`;
 
 function flagQuestion(c: Ctx, cond: string): string {
   const lf = c.m.flagsFrom;

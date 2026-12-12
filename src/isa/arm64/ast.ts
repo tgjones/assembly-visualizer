@@ -53,6 +53,7 @@ export interface Instruction {
   pc: number;
   mnem: string; // canonical: 'add', 'b', 'movi' ...
   cond?: string; // for b.cond
+  ccond?: string; // the condition operand of ccmp / ccmn
   arr?: string; // vector arrangement: '4s', '2d', 's'
   ops: Op[];
   tokens: string[];

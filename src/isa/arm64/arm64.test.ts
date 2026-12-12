@@ -181,6 +181,20 @@ describe('semantics', () => {
   it('rejects a w register offset without an extend', () => {
     expect(arm64.parse('ldr x0, [x1, w2]').errors[0].message).toMatch(/uxtw or sxtw/);
   });
+  it('cmn, ccmp, lsl and movi .4s', () => {
+    const { program } = load('mov x1, #128\ncmn x1, #32\nmov w2, #27\nccmp w2, #8, #0, ls\nlsl x3, x2, #2\nmovi v0.4s, #1');
+    const m = machine();
+    run(m, program, 6);
+    expect(m.flags).toEqual({ n: 0, z: 0, c: 1, v: 0 }); // ls held (C = 0), so 27 - 8 was compared
+    expect(m.X[3]).toBe(108n);
+    expect([0, 1, 2, 3].map((i) => m.getLane(0, i, 32))).toEqual([1n, 1n, 1n, 1n]);
+  });
+  it('ccmp uses its constant when the condition is false', () => {
+    const { program } = load('mov w2, #27\ncmp w2, #1\nccmp w2, #8, #4, lt');
+    const m = machine();
+    run(m, program, 3);
+    expect(m.flags).toEqual({ n: 0, z: 1, c: 0, v: 0 });
+  });
   it('bl calls and ret returns to the instruction after it', () => {
     const { program, machine: m } = fromSource('inc:\n add x0, x0, #1\n ret\nmain:\n mov x19, x30\n mov x0, #1\n bl inc\n bl inc\n mov x30, x19\n ret');
     const traces = run(m, program);
