@@ -29,7 +29,7 @@ describe.skipIf(!archs.length)('testcases: the expected values are the native re
       const binary = join(dir, 'case');
       writeFileSync(main, '#include <stdio.h>\nint tc_main(void);\nint main(void) { printf("%d", tc_main()); return 0; }\n');
       run('clang', [...args, '-O1', '-Dmain=tc_main', '-c', `testcases/${program}.c`, '-o', object]);
-      run('clang', [...args, main, object, '-o', binary]);
+      run('clang', [...args, main, object, '-o', binary, '-lm']); // Linux keeps sqrt() in libm
       expect(Number(run(binary, []))).toBe(value);
     });
   });
