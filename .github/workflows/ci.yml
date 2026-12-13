@@ -1,5 +1,7 @@
 name: CI
 on: [push, pull_request]
+# A newer push replaces the older run, so a slow old run can't deploy over a newer site.
+concurrency: { group: 'ci-${{ github.ref }}', cancel-in-progress: true }
 jobs:
   unit:
     runs-on: ubuntu-latest
@@ -35,3 +37,20 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: screens }
+  deploy:
+    needs: [unit, golden, screenshots]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions: { contents: read, pages: write, id-token: write }
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.deployment.outputs.page_url }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+        env: { VITE_BASE: '/${{ github.event.repository.name }}/' }
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: dist }
+      - id: deployment
+        uses: actions/deploy-pages@v4
